@@ -541,6 +541,22 @@ func Sweep(t testing.TB, f *files.Files, inUse files.InUse)
 - **S4. ui.** The `StoredOf` adapter on a talk form, and a 413 on a body
   past `//h:body`, end to end in the browser.
 
+### Spike results (2026-12-01)
+
+- **S1** ([ADR 0001](adr/0001-s3-client.md)): the AWS SDK for Go v2 in a nested
+  module, with request checksums `WhenRequired`; `gocloud.dev/blob` is rejected
+  (trailing checksums with no setting, four times the memory, 23 MB). Q3's
+  default stands. Run against versitygw; MinIO's images can't be pulled.
+- **S2** ([ADR 0002](adr/0002-index-and-sweeper.md)): D15 holds at eight kill
+  points and 300 interleavings under `-race`, within a bound the guide must state
+  (commit within `pending_ttl` of `Put`). `Batch` is ten times faster under
+  concurrency. Q12 (15 minutes) stands.
+- **S3** ([ADR 0003](adr/0003-serving-and-fetch.md)): §6's headers hold in
+  Chromium; a dialer-level fetch helper refuses private, mapped and redirected
+  addresses (a proposal for Q6). Firefox and Confab-on-files are not done.
+- **S4** ([ADR 0004](adr/0004-ui-adapter.md)): `StoredOf` is twenty lines; ui
+  already answers 413. The files-backed browser run waits for the library.
+
 ## 13. Risks to check early
 
 | Risk | Check |
