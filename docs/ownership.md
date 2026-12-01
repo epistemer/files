@@ -5,7 +5,7 @@
 | Owner | Claude, acting for epistemer (delegated on 2026-11-24) |
 | Until | `v1.0.0` is tagged |
 | Coding assistant | agy → Gemini. Claude picks the model for each task and never waits for a quota: when a model is cooling down, the strongest available one runs instead |
-| Source of truth | the brief (not yet written), `interface.md` (the contract, once locked), [roadmap.md](roadmap.md) (order and done-when) |
+| Source of truth | the [brief](brief.md), `interface.md` (the contract, once locked), [roadmap.md](roadmap.md) (order and done-when) |
 | Record | [status.md](status.md), plus a PR for every code change |
 
 The terms are those of cfgx, i18n, genx, models, errors, auth, handlers and ui.
