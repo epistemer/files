@@ -1,8 +1,9 @@
 # Roadmap
 
+The design is [brief.md](brief.md). 
 Second of the three new packages (neozp decision D5), after message delivery.
 
-## What the brief will start from
+## What the brief started from
 
 - Confab's `internal/confab/files.go` (90 lines), and the cleanup every save does when it stores a file and the record then fails to commit.
 - ui's uploads (`ui/forms/files`, ui ADR 0012), which carry stored files by key but store nothing.
@@ -12,7 +13,7 @@ Second of the three new packages (neozp decision D5), after message delivery.
 
 | ✓ | Item | Done when |
 |---|---|---|
-| ☐ | M0.1 `docs/brief.md`: what the record of needs teaches, the idea, decisions (each marked epistemer or Claude), the API sketch, open questions with defaults | written |
+| ☑ | M0.1 `docs/brief.md`: what the record of needs teaches, the idea, decisions (each marked epistemer or Claude), the API sketch, open questions with defaults | written (2026-12-01) |
 | ☐ | M0.2 A review by the other model family | its findings fixed or answered |
 | ☐ | M0.3 Spikes for the risky decisions | each recorded as an ADR |
 | ☐ | M0.4 `docs/interface.md`, locked by epistemer | locked; build milestones planned here |
