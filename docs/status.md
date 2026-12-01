@@ -35,3 +35,12 @@
 - Next: epistemer's answers to §11 (the Decision on the neozp project,
   Ready), then M0.3's spikes.
 - Waiting on you: §11, Q1–Q13, each with a default.
+
+## 2026-12-01: a note from Confab's S3 backend
+
+- Added [notes/0001-confab-s3-backend.md](notes/0001-confab-s3-backend.md):
+  what Confab's hand-written S3 client and photo seam
+  ([example#17](https://github.com/epistemer/example/pull/17), F62, F63)
+  teach the brief: the record names its store, buffering is the first thing
+  to go (ranges, multipart), a cap is the package's, run a real S3 in CI, a
+  store per kind of file. The brief isn't changed; the note feeds its spikes.
