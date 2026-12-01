@@ -8,6 +8,24 @@
 - The README, roadmap and this log were written. Nothing else is planned
   until its turn under neozp decision D5.
 
+## 2026-12-01: spikes S1–S4 (M0.3)
+
+- **Ran** the brief's four spikes in `spikes/` (README there), each recorded as
+  an ADR: [0001](adr/0001-s3-client.md) the S3 client, [0002](adr/0002-index-and-sweeper.md)
+  the index and the sweeper, [0003](adr/0003-serving-and-fetch.md) serving and
+  fetching, [0004](adr/0004-ui-adapter.md) the ui adapter.
+- **Found:** the SDK stays Q3's answer and `gocloud.dev/blob` is out (it always
+  sends trailing checksums; four times the memory); D15 holds at every kill point
+  within a bound the guide must state; `Batch` is ten times faster under concurrent
+  writes; the serving headers hold in Chromium; ui already answers 413.
+- **Changed no Q's default.** Proposed for epistemer, not applied: Q6 (a small
+  `files/fetch` helper, or the same code as a guide recipe).
+- **Not done:** S3's Confab-on-files run and S4's files-backed browser run (they
+  need the library); Firefox; a second real S3 provider (MinIO's images can't be
+  pulled; Garage and SeaweedFS timed out).
+- **Waiting on you:** the Decision "files: answer the brief's open questions".
+- **Next:** M0.4, `docs/interface.md`, for epistemer to lock after the answers.
+
 ## 2026-12-01
 
 - Wrote [brief.md](brief.md) (M0.1): the record of needs (zp's file
