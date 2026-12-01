@@ -22,3 +22,16 @@
   epistemer's answers to §11 (a Decision on the neozp project, Ready).
 - Waiting on you: the open questions in §11. Each has a default, which an
   unanswered one takes.
+
+- M0.2 done: [review 0001](reviews/0001-brief.md), Gemini 4 Carbon (High),
+  eight findings (two critical). The brief is revised: the index record is
+  written before the blob; the sweeper asks `InUse` twice, with a grace, and
+  swaps state by compare-and-swap; `InUse` is required; `Release` asks
+  `InUse`; a scope on `Put`; `OpenRange`, a SHA-256 and a strong `ETag`;
+  PDF as an attachment and `no-cache`; a 15-minute TTL with caps;
+  `Rebuild`; a content sniffer; name cutting on rune boundaries; the
+  fetcher rules. Q4, Q7, Q10 and Q12 changed their defaults, and Q13 (scope)
+  was added.
+- Next: epistemer's answers to §11 (the Decision on the neozp project,
+  Ready), then M0.3's spikes.
+- Waiting on you: §11, Q1–Q13, each with a default.
