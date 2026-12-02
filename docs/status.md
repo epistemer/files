@@ -62,3 +62,23 @@
   teach the brief: the record names its store, buffering is the first thing
   to go (ranges, multipart), a cap is the package's, run a real S3 in CI, a
   store per kind of file. The brief isn't changed; the note feeds its spikes.
+
+## 2026-12-02: the answers, the revised brief, the interface draft
+
+- **Asked by you:** Q1–Q13, answered on 2026-12-02: every default taken
+  (neozp D13).
+- **Landed:** `docs/brief.md` marks the decisions and questions answered (§14
+  says what changed: nothing but status; Q6's `files/fetch` proposal was not
+  taken), and `docs/interface.md` is drafted for your lock (M0.4a). The
+  roadmap has the build plan (M1–M6, v0.1.0).
+- **Decided for you (Claude), in the draft, overturnable at the lock:** the
+  eight points of interface §11: `Claim` and `Release` take a slice and
+  options (so a scope can be required); `New` takes the store, the bbolt index,
+  a config getter and a required `InUse`; NFC through `golang.org/x/text`; a
+  `Recorder` and `Event`; `Compact`; a per-`Put` `MaxSize` can only lower the
+  limit; `ServeScope`; the sweeper's own loop with no jobs import.
+- **Next:** M0.4, your lock of `docs/interface.md`; then M1. ui's `StoredOf` is
+  an amendment asked of ui.
+- **Waiting on you:** the lock (a Decision on the board, "files: lock
+  interface.md"), with §11's eight points; answer none and they take their
+  defaults.
