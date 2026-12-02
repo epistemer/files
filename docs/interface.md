@@ -1,0 +1,397 @@
+# files — Developer Interface (v0.1, DRAFT for epistemer's lock)
+
+> Status: **draft, not locked.** Drafted on 2026-12-02 from the design brief
+> ([brief.md](brief.md) §§4–9, with epistemer's answers of the same day: every
+> default of Q1–Q13 taken) and the spikes ([ADRs 0001–0004](adr/)). epistemer
+> locks it (roadmap M0.4); until then every name is a proposal. After the lock a
+> change needs an amendment, recorded in §12. §11 lists points the brief leaves
+> open; each has a default that an unanswered one takes.
+>
+> The section numbers follow the brief's where they can.
+
+## 1. Modules and packages
+
+| Module | Package | What | Depends on |
+|---|---|---|---|
+| `github.com/epistemer/files` | `files` | `Files`, `File`, `Put`, `PutHeader`, `Open`, `Stat`, `Claim`, `Release`, the sweeper (`Run`, `Reconcile`, `Rebuild`), `Serve`, the `Store` interface, errors (§4–§6, §9) | `bbolt`, `errors`, `i18n`, `mimetype`, `golang.org/x/text` (NFC) |
+| | `files/local` | the local directory `Store` over `os.OpenRoot` (§5.1) | |
+| | `files/wire` | builds the `Store` from `files.backend` (§7) | `files/local`, `files/s3` |
+| | `files/filestest` | in-memory `Store` and index, test clock, `Assert*`, the `Store` conformance suite (§8) | |
+| `github.com/epistemer/files/s3` | `s3` | the S3-compatible `Store` over the AWS SDK for Go v2 (ADR 0001) | `files`, `aws-sdk-go-v2` |
+| `github.com/epistemer/files/filesschema` | `filesschema` | the cfgx fragments for `files`, `files.local`, `files.s3` (§7) | `files`, `cfgx/dsl` |
+
+The root imports no cloud SDK and no `cfgx/dsl`. `files/fetch` (a guarded URL
+fetcher) is **not** in v0.1 (Q6): §10 says the rules an app's fetcher follows.
+The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
+
+## 2. Guarantees
+
+1. **A committed key's file exists until `Release`d (D15).** A crash can leave a
+   file pending, never a record pointing at a swept file, and never a blob
+   without an index record: `Put` writes the record before the blob.
+2. **A file is never deleted on age alone.** The sweeper asks the app's `InUse`,
+   moves `Pending` to `Releasing` by a compare-and-swap on `(state, state_at)`,
+   waits `release_grace`, and asks `InUse` again before it deletes the blob.
+   The guarantee holds within one stated bound: the record commits within
+   `pending_ttl` of `Put` (ADR 0002).
+3. **`Release` never deletes a file another record holds.** It asks `InUse`
+   first; a key still held goes back to `Kept`.
+4. **A key is never a path.** Every `Store` calls `ValidKey` first
+   (`^[0-9a-f]{32}$`); `local` opens its directory with `os.OpenRoot`.
+5. **The content type is sniffed from the bytes, never from the file name.** The
+   client's claim is ignored. `Accept("image/*")` never matches SVG.
+6. **Integrity.** `Put` computes a SHA-256 over the stream and keeps it in the
+   record and the object's metadata; it is the strong `ETag`.
+7. **Bounded growth.** `max_size` is read from the stream, not the header;
+   `max_pending_files` and `max_pending_bytes` bound pending records
+   (`ErrTooManyPending`); `pending_ttl` is 15 minutes.
+8. **Safe serving by default.** `Serve` sends `attachment` outside a closed
+   inline list (PDF and SVG are attachments), `nosniff`, a sandbox CSP, an
+   RFC 6266 file name, a strong `ETag`, `private, no-cache`.
+9. **Durable local writes.** `local.Put` writes a temp file, `fsync`s it,
+   renames it and `fsync`s the shard directories.
+10. **No credential, name or file content in a log or an error.** Logs
+    (`log/slog`) name a key and a backend; an error never carries a secret.
+11. **Records are protobuf in bbolt.** The index holds metadata only, never
+    contents (messages' ADR 0003 explains why a bbolt delete is logical).
+
+## 3. Decisions
+
+The brief's §3 numbering holds. All decisions D4, D5, D7, D8, D17 and D19 that
+were open are now **epistemer's** (2026-12-02); the rest are (Claude), from the
+brief, and can be overturned at the lock.
+
+## 4. `files` — the model
+
+```go
+package files // import "github.com/epistemer/files"
+
+// File is a stored file.
+type File struct {
+	Key         string    // 32 hex digits, generated; opaque
+	Name        string    // cleaned: valid UTF-8, NFC, no path, control or bidi characters, at most 255 bytes
+	ContentType string    // sniffed from the bytes
+	Size        int64
+	SHA256      string    // hex, over the stored bytes
+	Scope       string    // opaque; "" if none (D19)
+	Created     time.Time
+}
+
+// The getters the ui adapter reads (§9): the interface files owns.
+func (f File) GetKey() string
+func (f File) GetName() string
+func (f File) GetContentType() string
+func (f File) GetSize() int64
+
+// ValidKey reports whether k is a generated key. Every Store calls it first.
+func ValidKey(k string) bool
+
+type Files struct{ /* unexported */ }
+
+func New(s Store, index *bbolt.DB, cfg Config, inUse InUse, opts ...Option) (*Files, error)
+func WithoutInUse() Option          // an explicit opt out: no sweeping of pending files (logged at start)
+func WithClock(c Clock) Option      // tests
+func WithLogger(l *slog.Logger) Option
+func WithRecorder(r Recorder) Option
+
+// InUse reports which of keys any record still holds. It is required (D4).
+type InUse func(ctx context.Context, keys []string) (map[string]bool, error)
+
+// Put options.
+type PutOption func(*putOptions)
+func Accept(types ...string) PutOption // content types; "image/*" matches raster images only; list image/svg+xml by name
+func MaxSize(n int64) PutOption        // down, or up to the hard cap
+func WithScope(s string) PutOption     // D19
+
+// Put stores r under a new key and leaves it pending: record first, then blob,
+// then the record filled in.
+func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOption) (File, error)
+// PutHeader is Put for a multipart file; it reads the stream and trusts neither h.Size nor h.Header.
+func (f *Files) PutHeader(ctx context.Context, h *multipart.FileHeader, opts ...PutOption) (File, error)
+
+// Open returns the file's bytes and record. The seeker opens ranges lazily from the record's Size.
+func (f *Files) Open(ctx context.Context, key string, opts ...CallOption) (io.ReadSeekCloser, File, error)
+func (f *Files) Stat(ctx context.Context, key string, opts ...CallOption) (File, error)
+
+// Claim marks files held by a committed record. Twice is fine. A Releasing file is ErrReleased.
+func (f *Files) Claim(ctx context.Context, keys []string, opts ...CallOption) error
+// Release queues the deletion of files whose record is gone; it asks InUse first.
+func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) error
+
+// CallOption applies to Claim, Release, Open, Stat and Serve.
+type CallOption func(*callOptions)
+func RequireScope(s string) CallOption // ErrScope if the file's scope differs
+```
+
+`Put` refuses a file over `max_size` (nothing is kept), a type outside
+`Accept` (`ErrTypeNotAllowed`), a done context, and a store over its pending
+caps (`ErrTooManyPending`); an empty name after cleaning becomes one made from
+the type ("file.png"). The name is cut at 255 bytes on a rune boundary, the
+stem shortened and the extension kept. The content type is sniffed from a
+bounded prefix by `mimetype` (Q4); there is no extension table.
+
+An app's save reads (Confab's `SaveTalk`):
+
+```go
+stored, err := fs.PutHeader(ctx, h)          // pending
+err = db.SaveTalk(ctx, in, keys(stored))     // the record commits with the keys
+_ = fs.Claim(ctx, keys(stored))              // best effort; the sweeper repeats it
+_ = fs.Release(ctx, dropped)                 // best effort; the queue repeats it
+```
+
+A forgotten `Claim` loses nothing: the sweeper asks `InUse`, is told yes, claims
+the file and logs a warning.
+
+## 5. Storage, state and the sweeper
+
+### 5.1 The `Store`
+
+```go
+// Store keeps blobs under keys. Backends implement it; apps rarely call it.
+type Store interface {
+	Put(ctx context.Context, key string, r io.Reader, meta Meta) error // atomic: whole or not at all
+	OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) // length < 0: to the end; ErrNotFound
+	Stat(ctx context.Context, key string) (Meta, error)                // ErrNotFound
+	Delete(ctx context.Context, key string) error                      // a missing key is no error
+	List(ctx context.Context, after string, limit int) ([]string, error) // for Reconcile and Rebuild only
+}
+
+type Meta struct {
+	ContentType, Name, SHA256 string
+	Size                      int64 // -1 if unknown
+}
+
+// Presigner is an optional interface a Store may implement; v0.1's Serve does
+// not use it (Q7).
+type Presigner interface {
+	PresignGet(ctx context.Context, key string, ttl time.Duration, h http.Header) (string, error)
+}
+```
+
+- **`files/local`**: `local.New(cfg local.Config) (*Store, error)`; sharded
+  `ab/cd/abcd…`; `os.OpenRoot`; temp file, `fsync`, rename, `fsync` of the shard
+  directories; stale `.tmp-*` older than `pending_ttl` removed at open and by
+  `Reconcile`; mode `0640`, directories `0750`.
+- **`files/s3`**: `s3.New(ctx, cfg s3.Config) (*Store, error)`; single
+  `PutObject` for small files, multipart above a threshold with part buffers
+  bounded by a semaphore; name (percent-encoded), type and SHA-256 in object
+  metadata; one exact ranged `GetObject` per `OpenRange`; request checksums set
+  to "when required" (ADR 0001).
+- **`filestest`'s `memory`** for tests.
+
+### 5.2 The index and the sweeper
+
+The index is a bbolt bucket of protobuf records in a file the app opens and
+passes to `New` (D6; its own file by default in `wire`), keyed by file key:
+
+```
+File: key, name, content type, size, sha256, scope, created, state, state_at
+state: Pending | Kept | Releasing
+```
+
+- `Put` writes the record `Pending` first, then the blob, then fills the
+  record in. `Claim` sets `Kept` (`ErrReleased` on a `Releasing` key).
+- `Release` asks `InUse` first; a held key goes back to `Kept`; otherwise it
+  sets `Releasing` and deletes at once if the store is fast; a failed delete
+  stays `Releasing` and the sweeper retries with backoff.
+- `(*Files).Run(ctx) error` is the sweeper's loop (D16): `Pending` files older
+  than `pending_ttl` are checked with `InUse`; a held one becomes `Kept` with a
+  warning; an unheld one goes `Pending` to `Releasing` by compare-and-swap, and
+  after `release_grace` is checked again before the blob is deleted. It reads
+  bbolt directly, with short transactions, and uses `bbolt`'s `Batch` for
+  concurrent writers. An undecodable record is set aside and logged by key. A
+  second `Run` is `ErrAlreadyRunning`.
+- `(*Files).Reconcile(ctx) error` (a command, off by default): lists the store,
+  asks `InUse` about `Kept` records to find the orphan left when a record was
+  deleted and the process died before `Release`, and removes `local`'s stale
+  temp files.
+- `(*Files).Rebuild(ctx) error` (a command): when the index file is lost,
+  lists the store, reads each object's `Stat` and asks `InUse`; held keys
+  return as `Kept`. For `local` the blobs carry no metadata, so only keys and
+  sizes come back: the index file is what an app backs up.
+- `(*Files).Compact(ctx)` reclaims the index file, as messages' does.
+- When jobs exists the app may run the sweeper as a task of an `Every` job
+  instead of `Run`; the package imports nothing of it (neozp D15).
+
+```go
+type Recorder func(Event)
+type Event struct {
+	Time  time.Time
+	Key   string
+	State State  // Pending, Kept, Releasing, Deleted
+	Cause string // "put", "claim", "release", "sweep", "rescue", "reconcile", "rebuild"
+}
+```
+
+## 6. Serving
+
+```go
+// Serve answers r with the file at key.
+func (f *Files) Serve(w http.ResponseWriter, r *http.Request, key string, opts ...ServeOption) error
+
+type ServeOption func(*serveOptions)
+func Inline(types ...string) ServeOption // default: a closed list of raster images, audio and video (never "image/*", SVG or PDF)
+func CacheControl(v string) ServeOption  // default "private, no-cache"
+func ServeScope(s string) ServeOption    // = RequireScope for Serve
+```
+
+Headers: `Content-Disposition` `inline` only for an inline-listed type without
+`?download`, else `attachment`, the name as `filename*=UTF-8''…` with an ASCII
+fallback; `X-Content-Type-Options: nosniff`; `Content-Security-Policy:
+default-src 'none'; style-src 'unsafe-inline'; sandbox`; the stored content
+type; a strong `ETag` (the SHA-256), `Last-Modified`, `If-None-Match`,
+`If-Modified-Since` and `HEAD` answered from the index without opening the
+store; a single `Range` goes to `Store.OpenRange` with exactly that range. A
+route passing `Inline("application/pdf")` gets `Content-Security-Policy:
+default-src 'none'; object-src 'self'`, `Cross-Origin-Resource-Policy:
+same-origin` and `X-Permitted-Cross-Domain-Policies: none`. A key that isn't one
+or isn't stored, or is `Releasing`, is `ErrNotFound`. `Serve` authorises nobody:
+the route does (handlers' `authguard`).
+
+## 7. Configuration, `files/filesschema`, `files/wire`
+
+```go
+package files
+
+type Config interface {
+	FilesMaxSize() int64
+	FilesPendingTTL() time.Duration
+	FilesReleaseGrace() time.Duration
+	FilesMaxPendingFiles() int
+	FilesMaxPendingBytes() int64
+}
+
+// package local
+type Config interface{ FilesLocalDir() string }
+
+// package s3
+type Config interface {
+	FilesS3Endpoint() string
+	FilesS3Region() string
+	FilesS3Bucket() string
+	FilesS3AccessKey() cfgx.Secret
+	FilesS3SecretKey() cfgx.Secret
+	FilesS3PathStyle() bool
+}
+
+// package wire
+type StoreConfig interface {
+	FilesBackend() files.Backend // BackendLocal | BackendS3, required, no fallback
+	local.Config
+	s3.Config
+}
+func NewStore(ctx context.Context, cfg StoreConfig, logger *slog.Logger) (files.Store, error)
+```
+
+| Group | Key | Type & modifiers | Default | Getter |
+|---|---|---|---|---|
+| `files` | `backend` | `Enum(local, s3)`, `Required()` | none | `FilesBackend()` |
+| | `max_size` | `Bytes`, `Min(1KiB)` | `20 MiB` | `FilesMaxSize()` |
+| | `pending_ttl` | `Duration`, `Min(1m)` | `15m` | `FilesPendingTTL()` |
+| | `release_grace` | `Duration`, `Min(1s)` | `1m` | `FilesReleaseGrace()` |
+| | `max_pending_files` | `Int`, `Min(1)` | `1000` | `FilesMaxPendingFiles()` |
+| | `max_pending_bytes` | `Bytes`, `Min(1MiB)` | `1 GiB` | `FilesMaxPendingBytes()` |
+| | `index` | `Path` | `files-index.db` | `FilesIndex() string` |
+| `files.local` | `dir` | `Path` | `files` | `FilesLocalDir()` |
+| `files.s3` | `endpoint`, `bucket`, `region` | `String`; `bucket` and `region` `Required()` | | `FilesS3…()` |
+| | `access_key`, `secret_key` | `Secret` | unset | `FilesS3AccessKey()`, `…SecretKey()` |
+| | `path_style` | `Bool` | `false` | `FilesS3PathStyle()` |
+
+`filesschema` is a nested module; its groups are pinned with `GoName`. A
+missing S3 setting is an error at startup; a bad credential fails at first use
+with an error that names no key.
+
+## 8. `files/filestest`
+
+```go
+package filestest
+
+func New(t testing.TB, opts ...files.Option) *files.Files // in-memory store and index, a test clock
+type Clock struct{ /* unexported */ }
+func (c *Clock) Advance(d time.Duration)
+
+func AssertNoOrphans(t testing.TB, f *files.Files) // no blob without a record, no Kept record without a blob
+// AssertSettled advances the clock past pending_ttl and release_grace, sweeps with
+// inUse and fails if a Pending or Releasing record is left (a bare Pending record does not count).
+func AssertSettled(t testing.TB, f *files.Files, inUse files.InUse)
+func AssertStored(t testing.TB, f *files.Files, key string) files.File
+func Sweep(t testing.TB, f *files.Files, inUse files.InUse) // one pass, clock as it stands
+
+// TestStore is the conformance suite of a Store, run by local, s3 (against an
+// S3-compatible service in CI) and memory: keys such as "../x", "a", 31 and 33
+// hex digits, ranges, atomicity, a missing key.
+func TestStore(t *testing.T, newStore func(t *testing.T) files.Store)
+```
+
+Also: the spikes' tests (eight kill points, 300 `Claim`-versus-sweep
+interleavings under `-race`, ADR 0002) as the sweeper's first tests; a forced
+commit failure then `AssertSettled`; the serving header tests with `<script>`,
+`U+202E`, CRLF and a very long name; `i18ntest` on every error.
+
+## 9. ui, handlers, auth and Confab
+
+- **ui** gains `StoredOf(f interface{ GetKey() string; GetName() string;
+  GetContentType() string }, href interface{ URL() string }) Stored` in
+  `ui/forms/files`, setting `Image` from the content type, never for SVG (ADR
+  0004, about twenty lines): an amendment to ui, asked of it, not made here. A
+  form adapter keeps a posted key only if the record already holds it or this
+  request's `Put` just stored it.
+- **handlers**: the serving route is the app's, `//h:path /files/{key...}`,
+  `//h:auth session`, one line calling `Serve`; an upload route declares
+  `//h:body`. Nothing is added to handlers.
+- **auth**: nothing in v0.1.
+- **Confab** replaces `internal/confab/files.go`, its four `Put`/`Delete`
+  sequences and `storage.files`; done when its handlers have no orphan cleanup
+  and `AssertSettled` passes after a forced commit failure.
+
+### Errors (`errors.files.*`)
+
+| Variable | Key | English text | Kind | Meaning |
+|---|---|---|---|---|
+| `ErrNotFound` | `errors.files.not_found` | `file not found` | `NotFound` | not a key, not stored, or `Releasing` |
+| `ErrTooLarge` | `errors.files.too_large` | `file is too large` | `Invalid` | past `max_size` |
+| `ErrTypeNotAllowed` | `errors.files.type_not_allowed` | `file type is not allowed` | `Invalid` | outside `Accept` |
+| `ErrBadKey` | `errors.files.bad_key` | `file key is not valid` | `Invalid` | `ValidKey` is false |
+| `ErrTooManyPending` | `errors.files.too_many_pending` | `too many files are waiting to be saved` | `Unavailable` | pending caps reached |
+| `ErrReleased` | `errors.files.released` | `file was released` | `Conflict` | `Claim` of a `Releasing` file |
+| `ErrScope` | `errors.files.scope` | `file belongs to another scope` | `NotFound` | `RequireScope` mismatch (answers as not found: it doesn't say the file exists) |
+| `ErrNoInUse` | `errors.files.no_in_use` | `files needs InUse or WithoutInUse` | `Internal` | `New` with a nil `InUse` and no opt-out |
+| `ErrAlreadyRunning` | `errors.files.already_running` | `file sweeper is already running` | `Conflict` | `Run` twice |
+| `ErrBackend` | `errors.files.backend` | `file storage is unavailable` | `Unavailable` | a store failure (wraps the cause; no credential) |
+
+## 10. Out of v0.1
+
+Thumbnails and image processing; fetching a file from a URL (`files/fetch`, a
+guarded dialer, per-hop redirect checks and byte caps: §10 of the brief writes
+the rules an app's fetcher follows, and ADR 0003 has the working code);
+direct-to-S3 and presigned uploads, resumable uploads; presigned downloads (an
+optional `Presigner` is reserved); versions, per-user quotas, storage
+accounting; virus scanning and encryption at rest; copying, prefix listing,
+`DeletePrefix`; more than one process (neozp D3).
+
+## 11. Open points before the lock
+
+Each has a default; an unanswered one takes it.
+
+1. **The `Claim` and `Release` signature.** Default: a slice of keys and
+   `...CallOption` (§4), so a scope can be required. Alternative: variadic keys
+   and no options (then scope is checked only at `Put` and `Serve`).
+2. **`Files.New`'s arguments.** Default: the `Store`, the bbolt index, a config
+   getter, and the required `InUse`. Alternative: `Config` carries the index path
+   and `New` opens it.
+3. **`golang.org/x/text` for NFC.** Default: yes, in the root (ADR 0002).
+   Alternative: clean names without NFC.
+4. **`Recorder` and `Event`.** Default: yes, as messages has one, so an
+   activity page can show sweeps. Alternative: logs only in v0.1.
+5. **`Compact`.** Default: yes, as messages'.
+6. **The hard cap on `MaxSize`.** Default: `max_size`'s own value times 1, so a
+   per-`Put` `MaxSize` can only lower it; a larger one needs a `files.hard_max`
+   key. Alternative: no cap on `MaxSize` (an app that opts in takes the risk).
+7. **`ServeScope`.** Default: a `ServeOption` that mirrors `RequireScope`, so
+   `Serve` takes one kind of option. Alternative: `Serve` takes `CallOption`.
+8. **Where the sweeper runs.** Default: its own `Run` loop (D16); when jobs
+   exists, an app may run it as a job's task. No jobs import.
+
+## 12. Amendments
+
+(none yet)
