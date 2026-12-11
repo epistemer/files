@@ -17,9 +17,9 @@
 |---|---|---|---|
 | `github.com/epistemer/files` | `files` | `Files`, `File`, `Put`, `PutHeader`, `Open`, `Stat`, `Claim`, `Release`, the sweeper (`Run`, `Reconcile`, `Rebuild`), `Serve`, private files and their links (`Private`, `Link`, `ServeLink`, §6.1), the `Store` interface, errors (§4–§6, §9) | `bbolt`, `cfgx` (its `Secret` type only, as auth's root), `errors`, `i18n`, `mimetype`, `golang.org/x/text` (NFC) |
 | | `files/local` | the local directory `Store` over `os.OpenRoot` (§5.1) | |
-| | `files/wire` | builds the `Store` from `files.backend` (§7) | `files/local`, `files/s3` |
 | | `files/filestest` | in-memory `Store` and index, test clock, `Assert*`, the `Store` conformance suite (§8) | |
 | `github.com/epistemer/files/s3` | `s3` | the S3-compatible `Store` over the AWS SDK for Go v2 (ADR 0001) | `files`, `aws-sdk-go-v2` |
+| `github.com/epistemer/files/wire` | `wire` | builds the `Store` from `files.backend` (§7); a module of its own (A5) | `files`, `files/local`, `files/s3` |
 | `github.com/epistemer/files/filesschema` | `filesschema` | the cfgx fragments for `files`, `files.local`, `files.s3` (§7) | `files`, `cfgx/dsl` |
 
 The root imports no cloud SDK and no `cfgx/dsl`. `files/fetch` (a guarded URL
@@ -190,7 +190,7 @@ type Presigner interface {
   `ab/cd/abcd…`; `os.OpenRoot`; temp file, `fsync`, rename, `fsync` of the shard
   directories; stale `.tmp-*` older than `pending_ttl` removed at open and by
   `Reconcile`; mode `0640`, directories `0750`.
-- **`files/s3`**: `s3.New(ctx, cfg s3.Config) (*Store, error)`; single
+- **`files/s3`**: `s3.New(ctx, cfg s3.Config, opts ...s3.Option) (*Store, error)` (A5); single
   `PutObject` for small files, multipart above a threshold with part buffers
   bounded by a semaphore; name (percent-encoded), type and SHA-256 in object
   metadata, and the private flag (A1); one exact ranged `GetObject` per `OpenRange`; request checksums set
@@ -680,3 +680,44 @@ Building `Serve`, `Link` and `ServeLink` settled these; each is additive
   chromedp never becomes a dependency of files. CI runs them on Linux with
   Chrome installed; elsewhere they skip.
 
+### A5. What M4 adds and settles (2026-12-11, additive)
+
+Building `files/s3` and `files/wire` settled these; each is additive (neozp
+D19) and epistemer can overturn it:
+
+- **`files/wire` is a module of its own** (`github.com/epistemer/files/wire`,
+  same import path). §1 put it in the root module, but it imports `files/s3`,
+  and the root imports no cloud SDK; a module of its own keeps both. It is
+  tagged `wire/vX.Y.Z` beside `s3/vX.Y.Z`.
+- **`files.Backend`** is a string type in the root with `BackendLocal`
+  (`"local"`) and `BackendS3` (`"s3"`). `wire.NewStore` refuses an unset or
+  unknown backend; there is no fallback. A nil logger means `slog.Default()`.
+  The local store holds its directory open, so the result is an `io.Closer`
+  when the backend has something to close.
+- **`s3.New` takes options**: `WithHTTPClient`, `WithLogger` and
+  `WithMaxUploads(n)` (default 4).
+- **Credentials:** both keys set means those keys; neither set means the
+  SDK's default chain (environment, shared files, an instance role), so a
+  deployment on a cloud with roles needs no keys in config; one set and not
+  the other is an error at startup.
+- **The multipart upload is written in `files/s3`**, not taken from the
+  SDK's upload manager, which AWS has deprecated (ADR 0001 named it). A file
+  that fits in one 5 MiB part is one `PutObject`; a larger one is a
+  multipart upload sent part after part, so each upload holds one 5 MiB
+  buffer and `WithMaxUploads` bounds the memory (20 MiB by default). A
+  failed or cancelled upload is aborted, within 30 seconds even when the
+  context is done; if the abort itself fails it is logged, and the guide asks
+  for a bucket lifecycle rule that removes unfinished uploads.
+- **Metadata:** `name` (percent-encoded once), `private` (`true` or
+  `false`) and `sha256` when the `Meta` carries one. `files.Put` streams, so
+  it knows the SHA-256 only after the store has the object and passes none;
+  the index keeps it, and `Rebuild` hashes an object whose metadata has none.
+  An object with no `private` key wasn't written by `Put`: it reports private
+  (A1) and no content type, so `Rebuild` sniffs it.
+- **`List`** skips objects whose names aren't keys, so a bucket can hold other
+  things, and keeps asking until it has `limit` keys or the bucket ends, so
+  only the last page is short.
+- **Tests:** the conformance suite and the S3 cases (a 255-byte name, one
+  `GET` per range, multipart, a reader failing mid-stream leaves no object and
+  no unfinished upload, a bad credential is `ErrBackend` without the secret)
+  run against an in-process fake S3 everywhere, and against versitygw in CI.

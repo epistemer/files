@@ -172,3 +172,26 @@
   `ValidFor` that expired at once, and `Inline` missing types with a
   charset. All fixed, with tests.
 - **Next:** M4, `files/s3` and `files/wire`.
+
+## 2026-12-11: M4, the S3 store and files/wire
+
+- **Landed:** `files/s3`, a module of its own over the AWS SDK for Go v2:
+  one `PutObject` for a file that fits in a 5 MiB part, otherwise a multipart
+  upload sent part after part and aborted if anything fails; the name, the
+  private flag and the type in the object's metadata; one exact ranged `GET`
+  per `OpenRange`; checksums only when required (ADR 0001). `files/wire`
+  builds the store from `files.backend`, with no fallback.
+- **Tested:** the conformance suite plus the S3 cases (a 255-byte Arabic name
+  with quotes and `%`, one `GET` per range, an 11 MiB multipart round trip, a
+  reader failing mid-stream leaving no object and no unfinished upload, a bad
+  credential failing at first use without the secret in the error, a shared
+  bucket's other objects skipped by `List`) against an in-process fake S3;
+  CI runs the same tests against versitygw v1.12.0.
+- **Decided for you (Claude), additive, overturnable:** amendment A5
+  (interface.md §12): `files/wire` became a module of its own, since §1 had it
+  in the root while it imports the SDK; the upload is written here because the
+  SDK's upload manager is deprecated; with no keys set the SDK's default
+  credential chain is used.
+- **Next:** M5, `filesschema`, the `files` skill, the guide and the
+  CHANGELOG.
+

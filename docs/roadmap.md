@@ -27,7 +27,7 @@ Second of the three new packages (neozp decision D5), after message delivery.
 | ☑ | M1 core model: `File`, `ValidKey`, name cleaning, the `Store` interface, `files/local`, `filestest` (memory store, clock, `TestStore`) | `local` and `memory` pass `TestStore`; `-race` (2026-12-11, PR #7) |
 | ☑ | M2 the index, `Put`/`PutHeader`/`Open`/`Stat`, `Claim`/`Release`, the sweeper (`Run`), `Reconcile`, `Rebuild`, caps | the spikes' kill points and interleavings (ADR 0002) are tests; `AssertNoOrphans` and `AssertSettled` pass (2026-12-11, PR #8) |
 | ☑ | M3 `Serve`, and A1's private files: `Private`, `Link`, `ServeLink` | the header tests (ADR 0003) pass; Chromium checks run in a test (inline PDF with and without the option); `Serve` refuses a private file; a forged, expired, altered and other-subject link are all `ErrLink`; a rotated secret still opens the old link and a dropped one doesn't (2026-12-11, PR #9) |
-| ☐ | M4 `files/s3` and `files/wire` | the S3 `TestStore` against an S3-compatible service in CI (ADR 0001) |
+| ☑ | M4 `files/s3` and `files/wire` (PR #10) | the S3 `TestStore` against an S3-compatible service in CI (ADR 0001) |
 | ☐ | M5 `filesschema` and the `files` skill; guide (the `InUse` rule, the commit-within-TTL bound, the fetcher rules); CHANGELOG | docs complete; a cross-model review of the code |
 | ☐ | M6 ui's `StoredOf` (an amendment asked of ui) and Confab's move: `files.go` and the four sequences gone | Confab's CI green on the release; the Confab-on-files run and the files-backed 413 browser run (the spikes' two open parts) pass |
 | ☐ | v0.1.0 | tags `v0.1.0`, `s3/v0.1.0`, `filesschema/v0.1.0` |
