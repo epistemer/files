@@ -119,6 +119,11 @@ func TestServeHeaders(t *testing.T) {
 	if w.Header().Get("Cache-Control") != "public, max-age=60" {
 		t.Fatal("CacheControl ignored")
 	}
+	txt := put(t, f, "a.txt", []byte("hello, world\n"))
+	w, _ = get(t, serveKey(f, txt.Key, files.Inline("text/plain")), "/", nil)
+	if !strings.HasPrefix(w.Header().Get("Content-Disposition"), "inline;") {
+		t.Fatalf("Inline(text/plain) for %s: %s", txt.ContentType, w.Header().Get("Content-Disposition"))
+	}
 	if !strings.Contains(strings.Join(files.DefaultInline(), " "), "image/png") ||
 		strings.Contains(strings.Join(files.DefaultInline(), " "), "svg") {
 		t.Fatal(files.DefaultInline())
@@ -177,8 +182,22 @@ func TestServeRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, err := get(t, serveKey(f, gone.Key), "/", nil)
-	if !errors.Is(err, files.ErrNotFound) || w.Header().Get("ETag") != "" || w.Header().Get("Content-Disposition") != "" {
+	if !errors.Is(err, files.ErrNotFound) || len(w.Header()) != 0 {
 		t.Fatalf("missing blob: %v %v", err, w.Header())
+	}
+	l, err := f.Link(ctx, gone.Key, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = get(t, serveLink(f, l.Token, "s"), "/", nil)
+	if !errors.Is(err, files.ErrLink) || len(w.Header()) != 0 {
+		t.Fatalf("missing blob by link: %v %v", err, w.Header())
+	}
+
+	// A private file in another scope says nothing of its scope.
+	ps := put(t, f, "p.png", png, files.Private(), files.WithScope("merchant:4"))
+	if _, err := get(t, serveKey(f, ps.Key, files.ServeScope("merchant:5")), "/", nil); !errors.Is(err, files.ErrNotFound) {
+		t.Fatalf("private, other scope: %v", err)
 	}
 }
 
@@ -210,6 +229,10 @@ func TestServeConditionalAndRange(t *testing.T) {
 		{"head range", map[string]string{"method": "HEAD", "Range": "bytes=2-5"}, 206, "", "bytes 2-5/" + itoa(n), nil},
 		{"unsatisfiable", map[string]string{"Range": "bytes=500-"}, 416, "", "bytes */" + itoa(n), nil},
 		{"many", map[string]string{"Range": "bytes=0-1,4-5"}, 200, string(png), "", [][2]int64{{0, n}}},
+		{"signed", map[string]string{"Range": "bytes=+1-+3"}, 416, "", "bytes */" + itoa(n), nil},
+		{"signed suffix", map[string]string{"Range": "bytes=-+3"}, 416, "", "bytes */" + itoa(n), nil},
+		{"huge end", map[string]string{"Range": "bytes=2-99999999999999999999"}, 206, string(png[2:]), "bytes 2-" + itoa(n-1) + "/" + itoa(n), [][2]int64{{2, n - 2}}},
+		{"huge suffix", map[string]string{"Range": "bytes=-99999999999999999999"}, 206, string(png), "bytes 0-" + itoa(n-1) + "/" + itoa(n), [][2]int64{{0, n}}},
 		{"if-range matches", map[string]string{"Range": "bytes=2-5", "If-Range": etag}, 206, string(png[2:6]), "bytes 2-5/" + itoa(n), [][2]int64{{2, 4}}},
 		{"if-range differs", map[string]string{"Range": "bytes=2-5", "If-Range": `"x"`}, 200, string(png), "", [][2]int64{{0, n}}},
 	}
@@ -330,6 +353,18 @@ func TestLinkOptionsAndErrors(t *testing.T) {
 			t.Errorf("ValidFor(%v): %v, %v", d, l.Expires.Sub(now), err)
 		}
 	}
+	// Under a second, mid-second: the expiry rounds up, never down.
+	clock := filestest.ClockOf(t, f)
+	clock.Advance(200 * time.Millisecond)
+	short, err := f.Link(ctx, file.Key, "s", files.ValidFor(500*time.Millisecond))
+	if err != nil || !short.Expires.After(clock.Now()) {
+		t.Fatalf("a short link: %+v, %v", short, err)
+	}
+	if _, err := get(t, serveLink(f, short.Token, "s"), "/", nil); err != nil {
+		t.Fatalf("a short link at once: %v", err)
+	}
+	clock.Advance(800 * time.Millisecond)
+	now = clock.Now()
 	cfg.LinkTTL = 3 * time.Hour
 	if l, _ := f.Link(ctx, file.Key, "s"); !l.Expires.Equal(now.Add(time.Hour)) {
 		t.Errorf("link_ttl over an hour: %v", l.Expires.Sub(now))

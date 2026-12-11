@@ -140,6 +140,10 @@
 - **Decided for you (Claude), additive, overturnable:** amendment A3
   (interface.md §12): `Sweep`, `Each` and `Entry`, `State.String`,
   `Compact`'s destination argument, and `filestest`'s helpers.
+- **Reviewed** by a second Claude session: three races that could lose a
+  file (a `Release` racing a new `Claim`, a rescue racing a delete, an upload
+  outlasting `pending_ttl`) and an uncounted byte cap. All fixed with a test
+  each; A3 records where that changed the draft (`Release` now queues).
 - **Next:** M3, `Serve` and A1's `Link` and `ServeLink`.
 
 ## 2026-12-11: M3, Serve and private files' links
@@ -161,4 +165,10 @@
   built, so their first run is CI's.
 - **Decided for you (Claude), additive, overturnable:** amendment A4
   (interface.md §12).
+- **Reviewed** by a second Claude session, with the M2 fixes: the token,
+  MAC, expiry and secret handling checked out; it found that a missing blob
+  left the sandbox CSP on the route's error page, that a private file in
+  another scope answered `ErrScope`, two range edge cases, a sub-second
+  `ValidFor` that expired at once, and `Inline` missing types with a
+  charset. All fixed, with tests.
 - **Next:** M4, `files/s3` and `files/wire`.

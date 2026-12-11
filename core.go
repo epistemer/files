@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,6 +68,39 @@ type Files struct {
 	rec            Recorder
 	privateDefault bool
 	running        atomic.Bool
+
+	locksMu sync.Mutex
+	locks   map[string]*keyLock // held while a file is deleted or rescued
+}
+
+type keyLock struct {
+	sync.Mutex
+	n int
+}
+
+// lock serialises deleting key's blob with taking key back to Kept, so a
+// rescue never keeps a record whose blob is being deleted.
+func (f *Files) lock(key string) func() {
+	f.locksMu.Lock()
+	if f.locks == nil {
+		f.locks = map[string]*keyLock{}
+	}
+	l := f.locks[key]
+	if l == nil {
+		l = &keyLock{}
+		f.locks[key] = l
+	}
+	l.n++
+	f.locksMu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		f.locksMu.Lock()
+		if l.n--; l.n == 0 {
+			delete(f.locks, key)
+		}
+		f.locksMu.Unlock()
+	}
 }
 
 var (

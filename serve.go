@@ -77,72 +77,42 @@ func (f *Files) Serve(w http.ResponseWriter, r *http.Request, key string, opts .
 	case err != nil:
 		return err
 	}
+	if rec.Private { // before the scope, so another scope learns nothing
+		return ErrNotFound
+	}
 	if err := o.check(rec); err != nil {
 		return err
 	}
-	if rec.Private {
-		return ErrNotFound
-	}
-	return f.serve(w, r, key, rec, o, o.cacheControl)
+	return f.serve(w, r, key, rec, o, o.cacheControl, false)
 }
 
 // serve writes a file: headers from the record, conditionals and HEAD from
-// the index alone, and one range at most from the store.
-func (f *Files) serve(w http.ResponseWriter, r *http.Request, key string, rec record, o serveOptions, cacheControl string) error {
-	h := w.Header()
-	inline := slices.Contains(o.inline, rec.ContentType)
-	csp := "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-	if inline && rec.ContentType == "application/pdf" {
-		csp = "default-src 'none'; object-src 'self'"
-		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		h.Set("X-Permitted-Cross-Domain-Policies", "none")
-	}
-	disp := "attachment"
-	if inline && !r.URL.Query().Has("download") {
-		disp = "inline"
-	}
+// the index alone, and one range at most from the store. It sets no header
+// until it knows it will answer, so a route's error page inherits none.
+func (f *Files) serve(w http.ResponseWriter, r *http.Request, key string, rec record, o serveOptions, cacheControl string, link bool) error {
 	etag := `"` + rec.SHA256 + `"`
 	modified := rec.Created.Truncate(time.Second)
-	h.Set("Content-Security-Policy", csp)
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", cacheControl)
-	h.Set("Content-Disposition", disposition(disp, rec.Name))
-	h.Set("ETag", etag)
-	h.Set("Last-Modified", modified.Format(http.TimeFormat))
-	h.Set("Accept-Ranges", "bytes")
-
-	if notModified(r, etag, modified) {
-		w.WriteHeader(http.StatusNotModified)
-		return nil
-	}
-	h.Set("Content-Type", rec.ContentType)
-	size := rec.Size
-	offset, length, status := int64(0), size, http.StatusOK
-	if rg := r.Header.Get("Range"); rg != "" && ifRange(r, etag, modified) {
-		start, n, ok, many := parseRange(rg, size)
+	status, offset, length, size := http.StatusOK, int64(0), rec.Size, rec.Size
+	var contentRange string
+	switch {
+	case notModified(r, etag, modified):
+		status = http.StatusNotModified
+	case r.Header.Get("Range") != "" && ifRange(r, etag, modified):
+		start, n, ok, many := parseRange(r.Header.Get("Range"), size)
 		switch {
 		case many: // more than one range: answered whole (RFC 9110 §14.2)
 		case !ok:
-			h.Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
-			h.Del("Content-Type")
-			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-			return nil
+			status, contentRange = http.StatusRequestedRangeNotSatisfiable, "bytes */"+strconv.FormatInt(size, 10)
 		default:
-			offset, length, status = start, n, http.StatusPartialContent
-			h.Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+
-				strconv.FormatInt(start+n-1, 10)+"/"+strconv.FormatInt(size, 10))
+			status, offset, length = http.StatusPartialContent, start, n
+			contentRange = "bytes " + strconv.FormatInt(start, 10) + "-" +
+				strconv.FormatInt(start+n-1, 10) + "/" + strconv.FormatInt(size, 10)
 		}
 	}
-	h.Set("Content-Length", strconv.FormatInt(length, 10))
-	if r.Method == http.MethodHead {
-		w.WriteHeader(status)
-		return nil
-	}
 	var body io.ReadCloser = http.NoBody
-	if length > 0 {
+	if (status == http.StatusOK || status == http.StatusPartialContent) && r.Method != http.MethodHead && length > 0 {
 		rc, err := f.store.OpenRange(r.Context(), key, offset, length)
 		if err != nil {
-			clearServeHeaders(h)
 			if errors.Is(err, ErrNotFound) {
 				f.log.Error("files: an indexed file is missing from the store", "key", key)
 				return ErrNotFound
@@ -152,20 +122,68 @@ func (f *Files) serve(w http.ResponseWriter, r *http.Request, key string, rec re
 		body = rc
 	}
 	defer body.Close()
+
+	h := w.Header()
+	inline := inlineType(o.inline, rec.ContentType)
+	csp := "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+	if inline && mediaType(rec.ContentType) == "application/pdf" {
+		csp = "default-src 'none'; object-src 'self'"
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("X-Permitted-Cross-Domain-Policies", "none")
+	}
+	disp := "attachment"
+	if inline && !r.URL.Query().Has("download") {
+		disp = "inline"
+	}
+	h.Set("Content-Security-Policy", csp)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", cacheControl)
+	if link {
+		h.Set("Referrer-Policy", "no-referrer")
+	}
+	h.Set("Content-Disposition", disposition(disp, rec.Name))
+	h.Set("ETag", etag)
+	h.Set("Last-Modified", modified.Format(http.TimeFormat))
+	h.Set("Accept-Ranges", "bytes")
+	switch status {
+	case http.StatusNotModified:
+		w.WriteHeader(status)
+		return nil
+	case http.StatusRequestedRangeNotSatisfiable:
+		h.Set("Content-Range", contentRange)
+		w.WriteHeader(status)
+		return nil
+	case http.StatusPartialContent:
+		h.Set("Content-Range", contentRange)
+	}
+	h.Set("Content-Type", rec.ContentType)
+	h.Set("Content-Length", strconv.FormatInt(length, 10))
 	w.WriteHeader(status)
+	if r.Method == http.MethodHead {
+		return nil
+	}
 	if _, err := io.CopyN(w, body, length); err != nil && !errors.Is(r.Context().Err(), context.Canceled) {
 		f.log.Warn("files: a response ended early", "key", key, "error", err)
 	}
 	return nil
 }
 
-// clearServeHeaders removes what serve set, so the route's error page isn't
-// sent as the file.
-func clearServeHeaders(h http.Header) {
-	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Content-Disposition",
-		"ETag", "Last-Modified", "Accept-Ranges", "Cross-Origin-Resource-Policy", "X-Permitted-Cross-Domain-Policies"} {
-		h.Del(k)
+// mediaType is a content type without its parameters, lower-cased.
+func mediaType(t string) string {
+	base, _, _ := strings.Cut(t, ";")
+	return strings.ToLower(strings.TrimSpace(base))
+}
+
+// inlineType matches by media type, so "text/plain" lists the sniffed
+// "text/plain; charset=utf-8".
+func inlineType(list []string, ctype string) bool {
+	base := mediaType(ctype)
+	for _, t := range list {
+		if mediaType(t) == base {
+			return true
+		}
 	}
+	return false
 }
 
 // disposition writes the name twice: an ASCII fallback and, when it
@@ -251,9 +269,15 @@ func parseRange(v string, size int64) (start, length int64, ok, many bool) {
 	if !found {
 		return 0, 0, false, true
 	}
+	if !digits(a) || !digits(b) || (a == "" && b == "") {
+		return 0, 0, false, false
+	}
 	if a == "" { // the last b bytes
 		n, err := strconv.ParseInt(b, 10, 64)
-		if err != nil || n <= 0 || size == 0 {
+		if err != nil {
+			n = size // more digits than int64 holds: all of it
+		}
+		if n <= 0 || size == 0 {
 			return 0, 0, false, false
 		}
 		n = min(n, size)
@@ -265,10 +289,23 @@ func parseRange(v string, size int64) (start, length int64, ok, many bool) {
 	}
 	e := size - 1
 	if b != "" {
-		if e, err = strconv.ParseInt(b, 10, 64); err != nil || e < s {
-			return 0, 0, false, false
-		}
-		e = min(e, size-1)
+		if v, err := strconv.ParseInt(b, 10, 64); err == nil {
+			if v < s {
+				return 0, 0, false, false
+			}
+			e = min(v, size-1)
+		} // more digits than int64 holds: to the end
 	}
 	return s, e - s + 1, true, false
+}
+
+// digits reports whether s is ASCII digits only, or empty (RFC 9110's
+// 1*DIGIT; ParseInt would take a sign).
+func digits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

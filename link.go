@@ -104,7 +104,11 @@ func (f *Files) Link(_ context.Context, key, subject string, opts ...LinkOption)
 	if o.validFor > 0 && o.validFor < ttl {
 		ttl = o.validFor
 	}
-	exp := f.now().Add(ttl).Truncate(time.Second)
+	// Whole seconds, rounded up, so a link never expires before its ttl.
+	exp := f.now().Add(ttl)
+	if t := exp.Truncate(time.Second); !t.Equal(exp) {
+		exp = t.Add(time.Second)
+	}
 	p := make([]byte, linkPayload, linkBytes)
 	p[0] = linkVersion
 	if _, err := hex.Decode(p[1:17], []byte(key)); err != nil {
@@ -152,8 +156,7 @@ func (f *Files) ServeLink(w http.ResponseWriter, r *http.Request, token, subject
 	if o.check(rec) != nil {
 		return ErrLink
 	}
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	if err := f.serve(w, r, key, rec, o, "private, no-store"); err != nil {
+	if err := f.serve(w, r, key, rec, o, "private, no-store", true); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return ErrLink
 		}
