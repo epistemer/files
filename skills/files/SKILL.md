@@ -21,7 +21,8 @@ skills too.
   sniffed from the bytes, sizes are read from the stream.
 - **Pending, then kept.** `Put` leaves a file `Pending`. The app commits the
   record holding the key, then calls `Claim` (best effort). A pending file no
-  record holds is deleted by the sweeper after `pending_ttl` (15 minutes).
+  record holds is deleted by the sweeper after `pending_ttl` (15 minutes)
+  and `release_grace` (1 minute).
 - **`InUse` is required.** It answers which of a batch of keys any committed
   record holds. files asks it before every deletion, so a forgotten `Claim`
   loses nothing. It must cover **every column that holds a file key**; one it
@@ -85,8 +86,9 @@ _ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
 
 - `Serve(w, r, key, opts...)` authorises nobody: the route does. It sends
   `attachment` unless the type is inline-listed (raster images, audio, video
-  by default; never SVG, HTML or PDF), `nosniff`, a sandbox CSP, a strong
-  `ETag`, and answers `HEAD`, conditionals and one range.
+  by default; the default list never holds SVG, HTML or PDF), `nosniff`, a
+  sandbox CSP, a strong `ETag`; `HEAD` and conditionals come from the index,
+  and one range goes to the store as exactly that range.
 - `Inline(types...)` **replaces** the list; add to it with
   `Inline(append(files.DefaultInline(), "application/pdf")...)`.
 - `?download` forces an attachment. `CacheControl(v)` sets `Serve`'s cache
@@ -104,10 +106,12 @@ private. `Compact(ctx, dst)` reclaims the index. Back up the index file.
 
 ## Tests
 
-`filestest.New(t)` gives `Files` over memory with a test clock
-(`filestest.ClockOf(t, fs).Advance(d)`). `AssertSettled(t, fs, inUse)` sweeps
-past the TTLs and fails if anything is left pending or releasing;
-`AssertNoOrphans` and `AssertStored` check the store against the index. A new
+`filestest.New(t)` gives `Files` over a memory store, an index in
+`t.TempDir()` and a test clock (`filestest.ClockOf(t, fs).Advance(d)`).
+`AssertSettled(t, fs, inUse)` sweeps past both TTLs. To check that `InUse`
+covers a column, save without `Claim`, call `AssertSettled`, then
+`AssertStored` on the key: a column `InUse` forgets lets the sweeper delete
+it. `AssertNoOrphans` checks the store against the index. A new
 `Store` runs `filestest.TestStore(t, newStore)`.
 
 ## Don't
@@ -116,5 +120,6 @@ past the TTLs and fails if anything is left pending or releasing;
 - Don't serve a private file by any route but `ServeLink`, and don't presign
   one.
 - Don't fetch a URL into files without the rules in `docs/guide.md` §8
-  (check addresses after resolution, every redirect, caps on time and bytes).
+  (check addresses after resolution and on every redirect, http and https
+  only, no proxy, caps on time and bytes).
 - Don't add a key-holding column without adding it to `InUse`.

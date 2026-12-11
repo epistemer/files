@@ -84,9 +84,11 @@ func (a *App) FilesInUse(ctx context.Context, keys []string) (map[string]bool, e
 **The rule:** `InUse` must look at every column that can hold a file key. A
 column it forgets makes live files look unused, and `Reconcile` (or a late
 sweep) deletes them. When you add a column that holds a key, add it here in
-the same change. `filestest.AssertSettled` in the app's tests catches the
-common case: it fails if a file the test kept is still pending or releasing
-after the sweeper has run with your `InUse`.
+the same change. A test catches a forgotten column by leaving out `Claim`:
+put the file, save the record, then call `filestest.AssertSettled` with your
+`InUse` (it sweeps past both TTLs) and `filestest.AssertStored` on the key. If
+`InUse` missed the column, the sweeper deleted the file and `AssertStored`
+fails (§7).
 
 An error from `InUse` deletes nothing: the files wait for the next pass.
 
@@ -101,7 +103,7 @@ if err != nil {
 	return err // ErrTooLarge, ErrTypeNotAllowed, ErrTooManyPending
 }
 if err := db.SaveAvatar(ctx, userID, stored.Key); err != nil {
-	return err // the file stays pending; the sweeper deletes it after pending_ttl
+	return err // the file stays pending; the sweeper deletes it after pending_ttl and release_grace
 }
 _ = fs.Claim(ctx, []string{stored.Key}) // best effort: the sweeper repeats it
 ```
@@ -146,9 +148,10 @@ func (h *Files) Get(w http.ResponseWriter, r *http.Request) error {
 
 `Serve` authorises nobody: put the route behind the app's own guard if the
 files aren't for everyone. It sends `attachment` unless the type is on the
-route's inline list (raster images, audio and video by default; never SVG,
-HTML or PDF), `nosniff`, a sandbox CSP and a strong `ETag`, and answers
-`HEAD`, conditional requests and one range from the index.
+route's inline list (raster images, audio and video by default; the default
+list never holds SVG, HTML or PDF), `nosniff`, a sandbox CSP and a strong
+`ETag`. It answers `HEAD` and conditional requests from the index, and sends
+one range to the store as exactly that range.
 
 To show PDFs inline on one route, list them, and prefer a cookie-less asset
 domain for PDFs people upload:
@@ -185,8 +188,9 @@ return h.files.ServeLink(w, r, r.PathValue("token"), "staff:"+session.Actor(r).I
 ```
 
 - The subject is the app's own name for who opens the link. A link made for
-  `staff:12` fails for anyone else, and every failure is `ErrLink`, answered
-  as not found.
+  `staff:12` fails for anyone else. Every failure of the link or its file is
+  `ErrLink`, answered as not found; an unset secret is `ErrLinkSecret` and a
+  store failure `ErrBackend`.
 - A link lives `files.link_ttl` (5 minutes by default, an hour at most), or
   less with `ValidFor`. It can't be withdrawn one at a time.
 - Keep the token out of the access log: log the link route's path without it.
@@ -215,8 +219,8 @@ path_style = true # most S3-compatible services want it
   rather than "not found".
 - **A lifecycle rule** that removes unfinished multipart uploads after a day.
   files aborts a failed upload itself, but an abort can fail too.
-- **Size.** S3 takes at most 10,000 parts of 5 MiB, so keep
-  `files.max_size` below about 48 GiB.
+- **Size.** files sends 5 MiB parts and S3 takes at most 10,000 parts in one
+  upload, so keep `files.max_size` below about 48 GiB.
 - **Memory.** Each upload holds one 5 MiB buffer, and `s3.WithMaxUploads`
   (default 4) bounds the uploads in flight. An upload holds its place while it
   reads the client's stream, so behind a slow network raise it.
@@ -231,7 +235,7 @@ path_style = true # most S3-compatible services want it
 
 - **`Run`** is the sweeper. Without `InUse` (`WithoutInUse()`, logged at start)
   it never deletes a pending file; it only finishes releases.
-- **`Reconcile`** (a command, off by default) lists the store and finds
+- **`Reconcile`** (a command the app runs when it chooses, never on its own) lists the store and finds
   orphans: blobs with no record, and kept files no record holds (a record
   deleted before `Release` ran). It trusts `InUse` completely.
 - **`Rebuild`** (a command) is for a lost index: it lists the store, reads each
@@ -243,11 +247,11 @@ path_style = true # most S3-compatible services want it
 
 ```go
 func TestSaveAvatar(t *testing.T) {
-	fs := filestest.New(t) // in-memory store and index, test clock
+	fs := filestest.New(t) // in-memory store, an index in t.TempDir(), a test clock
 	app := newApp(t, fs)
-	key := app.saveAvatar(t, "me.png", png)
-	filestest.AssertStored(t, fs, key)
-	filestest.AssertSettled(t, fs, app.FilesInUse) // nothing left pending or releasing
+	key := app.saveAvatarWithoutClaim(t, "me.png", png)
+	filestest.AssertSettled(t, fs, app.FilesInUse) // sweeps past pending_ttl and release_grace
+	filestest.AssertStored(t, fs, key)             // fails if InUse missed the column
 	filestest.AssertNoOrphans(t, fs)
 }
 ```
@@ -264,13 +268,17 @@ func TestConformance(t *testing.T) {
 
 files has no fetcher in v0.1 (Q6): fetching a URL a user typed is a
 server-side request forgery risk, and a host allowlist isn't enough. An app's
-own fetcher follows these rules, and ADR 0003 has working code:
+own fetcher follows these rules; ADR 0003 explains them and
+`spikes/s3-serve/serve.go`'s `FetchClient` is working code:
 
 - Check the address in `net.Dialer.Control`, **after** resolution: refuse
   loopback, link-local, private and metadata addresses (`169.254.169.254`,
   `fd00:ec2::254`). Checking the host name before resolving misses DNS
   rebinding.
+- Take only `http` and `https`, on the first address and on every redirect.
 - Check every redirect hop in `CheckRedirect` the same way, and cap the hops.
+- Use no proxy (`Proxy: nil` on the transport): through a proxy the dialer
+  sees only the proxy's address.
 - Send no credentials, cookies or the app's own headers.
 - Cap the time (`http.Client.Timeout`) and the bytes (`io.LimitReader`, or
   just `Put` with `MaxSize`, which reads the stream).

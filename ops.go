@@ -96,8 +96,8 @@ func (f *Files) Claim(_ context.Context, keys []string, opts ...CallOption) erro
 
 // Release queues the deletion of files whose record is gone. It asks InUse
 // first: a key some record still holds goes back to Kept. The others are
-// set Releasing and deleted at once; a failed delete stays Releasing and the
-// sweeper retries it.
+// set Releasing, and the sweeper deletes them after release_grace, asking
+// InUse again first (A3).
 func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) error {
 	o := callOpts(opts)
 	for _, k := range keys {

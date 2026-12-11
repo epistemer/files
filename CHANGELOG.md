@@ -19,7 +19,7 @@ The first release, v0.1.0, with `s3/v0.1.0`, `wire/v0.1.0` and
   `Compact`, `Recorder` events, and errors under `errors.files.*`.
 - `Serve` with safe defaults: `attachment` outside a closed inline list,
   `nosniff`, a sandbox CSP, RFC 6266 names, a strong `ETag`, conditional
-  requests, `HEAD` and one range from the index; `Inline`, `DefaultInline`,
+  requests and `HEAD` from the index, one range sent to the store as is; `Inline`, `DefaultInline`,
   `CacheControl`, `ServeScope`.
 - Private files (A1): `Private`, `Public`, `WithPrivateDefault`, `Link`,
   `ValidFor`, `LinkScope` and `ServeLink`, with signed links bound to one

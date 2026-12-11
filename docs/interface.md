@@ -747,9 +747,9 @@ D19) and epistemer can overturn it:
   backend is `local`, since both groups are nested whenever `files/wire` is
   used. `s3.New` refuses either missing at startup, so "a missing S3 setting
   is an error at startup" still holds, for the backend actually chosen.
-- **`filesschema`'s getters** are those of §7 plus `FilesIndex() string`, the
-  index path `files.index` already names, which `wire` doesn't read and the
-  app passes to `bolt.Open`. `local.dir` completes as a directory.
+- **`filesschema`'s getters** are those of §7's table. `FilesIndex() string`
+  is in the table but not in `files.Config`: `files.New` takes an open index,
+  and the app passes the path to `bolt.Open`. `local.dir` completes as a directory.
 - **The skill is `skills/files/SKILL.md`**, as messages' is, and the guide is
   `docs/guide.md`: the `InUse` rule, the commit-within-`pending_ttl` bound,
   the S3 notes of A5 and the rules for an app's URL fetcher (§10).
