@@ -43,7 +43,8 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
 5. **The content type is sniffed from the bytes, never from the file name.** The
    client's claim is ignored. `Accept("image/*")` never matches SVG.
 6. **Integrity.** `Put` computes a SHA-256 over the stream and keeps it in the
-   record and the object's metadata; it is the strong `ETag`.
+   record; it is the strong `ETag`. The object's metadata holds it only when
+   the store is given it (A5).
 7. **Bounded growth.** `max_size` is read from the stream, not the header;
    `max_pending_files` and `max_pending_bytes` bound pending records
    (`ErrTooManyPending`); `pending_ttl` is 15 minutes.
@@ -707,7 +708,22 @@ D19) and epistemer can overturn it:
   buffer and `WithMaxUploads` bounds the memory (20 MiB by default). A
   failed or cancelled upload is aborted, within 30 seconds even when the
   context is done; if the abort itself fails it is logged, and the guide asks
-  for a bucket lifecycle rule that removes unfinished uploads.
+  for a bucket lifecycle rule that removes unfinished uploads. When the call
+  that commits the object fails, the object may have been stored anyway, so
+  `Put` deletes the key before it returns the error. A part buffer holds one
+  byte past the part, so a file of exactly 5 MiB is one `PutObject`. S3 takes
+  at most 10,000 parts, so a file above about 48.8 GiB is refused with
+  `ErrBackend`; `max_size` should stay below that.
+- **The upload bound is per `Store`**, not package-wide as ADR 0001 sketched,
+  and an upload holds its place while it reads the caller's stream, so slow
+  uploaders can make others wait; the guide says so.
+- **A whole read sends no `Range`**, since S3 refuses `bytes=0-` on an empty
+  object; a range starting at or past the end reads as nothing, as a local
+  file does. The conformance suite gained an empty-file case.
+- **The credential needs `s3:ListBucket`** as well as get, put and delete:
+  without it AWS answers a missing key with `403`, which would read as
+  `ErrBackend` rather than `ErrNotFound`, and `List` needs it anyway. The
+  guide says so.
 - **Metadata:** `name` (percent-encoded once), `private` (`true` or
   `false`) and `sha256` when the `Meta` carries one. `files.Put` streams, so
   it knows the SHA-256 only after the store has the object and passes none;
@@ -715,9 +731,11 @@ D19) and epistemer can overturn it:
   An object with no `private` key wasn't written by `Put`: it reports private
   (A1) and no content type, so `Rebuild` sniffs it.
 - **`List`** skips objects whose names aren't keys, so a bucket can hold other
-  things, and keeps asking until it has `limit` keys or the bucket ends, so
-  only the last page is short.
+  things, and keeps asking, 1,000 names at a time, until it has `limit` keys
+  or the bucket ends, so only the last page is short.
 - **Tests:** the conformance suite and the S3 cases (a 255-byte name, one
   `GET` per range, multipart, a reader failing mid-stream leaves no object and
-  no unfinished upload, a bad credential is `ErrBackend` without the secret)
+  no unfinished upload, an error that comes with a part's last bytes fails
+  the upload, a lost commit answer leaves nothing, exactly 5 MiB is one
+  request, a bad credential is `ErrBackend` without the secret)
   run against an in-process fake S3 everywhere, and against versitygw in CI.

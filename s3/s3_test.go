@@ -325,3 +325,101 @@ func TestListSkipsForeign(t *testing.T) {
 		t.Errorf("listed %d keys, want %d: %q", len(got), len(want), got)
 	}
 }
+
+// A file of exactly one part is one PutObject; one byte more is a multipart
+// upload whose last part is that byte.
+func TestPartBoundary(t *testing.T) {
+	ctx := context.Background()
+	for _, size := range []int{partSize, partSize + 1, 2*partSize + 1} {
+		s, _, cnt := fake(t)
+		k := key()
+		data := rnd(size)
+		if err := s.Put(ctx, k, bytes.NewReader(data), files.Meta{}); err != nil {
+			t.Fatalf("size %d: %v", size, err)
+		}
+		seen := cnt.reset()
+		multipart := strings.Contains(strings.Join(seen, "\n"), "uploads")
+		if multipart != (size > partSize) {
+			t.Errorf("size %d: requests %q", size, seen)
+		}
+		rc, err := s.OpenRange(ctx, k, 0, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if !bytes.Equal(got, data) {
+			t.Errorf("size %d: read %d bytes back", size, len(got))
+		}
+	}
+}
+
+// lastErr returns its last bytes together with err, as io.Reader allows,
+// and io.EOF after that, so a caller that drops the error sees a clean end.
+type lastErr struct {
+	b    []byte
+	err  error
+	sent bool
+}
+
+func (l *lastErr) Read(p []byte) (int, error) {
+	if l.sent {
+		return 0, io.EOF
+	}
+	n := copy(p, l.b)
+	l.b = l.b[n:]
+	if len(l.b) == 0 {
+		l.sent = true
+		return n, l.err
+	}
+	return n, nil
+}
+
+// An error that arrives with the bytes that fill a part still fails the Put.
+func TestErrorAtPartBoundary(t *testing.T) {
+	ctx := context.Background()
+	for _, size := range []int{partSize, partSize + 1, 2 * partSize} {
+		s, _, _ := fake(t)
+		k := key()
+		if err := s.Put(ctx, k, &lastErr{b: rnd(size), err: errors.New("boom")}, files.Meta{}); err == nil {
+			t.Errorf("size %d: Put succeeded", size)
+		}
+		if _, err := s.Stat(ctx, k); !errors.Is(err, files.ErrNotFound) {
+			t.Errorf("size %d: Stat after a failed Put: %v", size, err)
+		}
+	}
+}
+
+// lostAnswer passes a request on, then loses the answer of the call that
+// commits an object, as a dropped connection or a context that ends after
+// the store committed would.
+type lostAnswer struct{ rt http.RoundTripper }
+
+func (l lostAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := l.rt.RoundTrip(r)
+	q := r.URL.Query()
+	commit := (r.Method == http.MethodPut && !q.Has("partNumber")) || (r.Method == http.MethodPost && q.Has("uploadId"))
+	if err == nil && commit {
+		_ = resp.Body.Close()
+		return nil, errors.New("connection reset")
+	}
+	return resp, err
+}
+
+// A Put whose commit answer is lost leaves nothing behind.
+func TestLostCommit(t *testing.T) {
+	ctx := context.Background()
+	for _, size := range []int{1000, partSize + 1} {
+		s, _, cnt := fake(t)
+		cnt.rt = lostAnswer{http.DefaultTransport}
+		k := key()
+		err := s.Put(ctx, k, bytes.NewReader(rnd(size)), files.Meta{})
+		cnt.rt = http.DefaultTransport
+		if err == nil {
+			t.Fatalf("size %d: Put succeeded", size)
+		}
+		if _, err := s.Stat(ctx, k); !errors.Is(err, files.ErrNotFound) {
+			t.Errorf("size %d: Stat after a lost commit: %v", size, err)
+		}
+	}
+}

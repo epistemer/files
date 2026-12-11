@@ -64,9 +64,10 @@ type options struct {
 // WithHTTPClient sets the client the SDK sends requests with.
 func WithHTTPClient(hc *http.Client) Option { return func(o *options) { o.hc = hc } }
 
-// WithMaxUploads bounds the uploads in flight (default 4). Each holds one
-// 5 MiB part buffer, so the default holds uploads to 20 MiB of memory; more
-// wait their turn.
+// WithMaxUploads bounds the uploads in flight on this Store (default 4).
+// Each holds one 5 MiB part buffer, so the default holds uploads to 20 MiB of
+// memory; more wait their turn. An upload holds its place while it reads the
+// caller's stream, so slow uploaders can make others wait.
 func WithMaxUploads(n int) Option { return func(o *options) { o.maxUploads = n } }
 
 // WithLogger sets the logger (default slog.Default).
@@ -135,12 +136,38 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Store, error) {
 
 var _ files.Store = (*Store)(nil)
 
-var parts = sync.Pool{New: func() any { b := make([]byte, partSize); return &b }}
+// A part buffer holds one byte more than a part, so Put can tell a file of
+// exactly 5 MiB (one PutObject) from a larger one.
+var parts = sync.Pool{New: func() any { b := make([]byte, partSize+1); return &b }}
+
+// maxParts is S3's limit on the parts of one upload: at 5 MiB a part, a file
+// above about 48.8 GiB can't be stored (A5).
+const maxParts = 10000
+
+// fill reads into b until it is full or r fails. Unlike io.ReadFull it keeps
+// an error that arrives with the last bytes, so a reader that fails exactly
+// at a part boundary still fails the Put.
+func fill(r io.Reader, b []byte) (int, error) {
+	n := 0
+	for n < len(b) {
+		m, err := r.Read(b[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
 
 // Put uploads r whole or not at all: one PutObject when it fits in a part,
 // otherwise a multipart upload, part after part, aborted if anything fails.
 // The name goes in the object's metadata percent-encoded once, with the
 // private flag and, when meta carries it, the SHA-256.
+//
+// If the call that commits the object (PutObject or the multipart upload's
+// completion) fails, the object may still have been stored, so Put deletes
+// the key before it returns the error. files.Put's keys are always new; a
+// caller that overwrites a key loses the old object when this happens.
 func (s *Store) Put(ctx context.Context, key string, r io.Reader, meta files.Meta) error {
 	if !files.ValidKey(key) {
 		return files.ErrBadKey
@@ -167,13 +194,17 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, meta files.Met
 		ctype = aws.String(meta.ContentType)
 	}
 
-	n, err := io.ReadFull(r, buf)
-	switch {
-	case err == io.EOF || err == io.ErrUnexpectedEOF:
+	n, err := fill(r, buf)
+	if err != nil && err != io.EOF {
+		return s.putErr(ctx, err)
+	}
+	eof := err == io.EOF
+	if n <= partSize {
 		_, err = s.c.PutObject(ctx, &s3.PutObjectInput{Bucket: &s.bucket, Key: &key,
 			Body: bytes.NewReader(buf[:n]), ContentLength: aws.Int64(int64(n)), ContentType: ctype, Metadata: md})
-		return s.putErr(ctx, err)
-	case err != nil:
+		if err != nil {
+			s.undo(ctx, key)
+		}
 		return s.putErr(ctx, err)
 	}
 
@@ -183,18 +214,36 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, meta files.Met
 	}
 	var done []types.CompletedPart
 	for pn := int32(1); ; pn++ {
+		if pn > maxParts {
+			return s.abort(ctx, key, mu.UploadId, errors.New("files/s3: a file of more than 10000 parts of 5 MiB"))
+		}
+		k := min(n, partSize)
 		up, err := s.c.UploadPart(ctx, &s3.UploadPartInput{Bucket: &s.bucket, Key: &key, UploadId: mu.UploadId,
-			PartNumber: aws.Int32(pn), Body: bytes.NewReader(buf[:n]), ContentLength: aws.Int64(int64(n))})
+			PartNumber: aws.Int32(pn), Body: bytes.NewReader(buf[:k]), ContentLength: aws.Int64(int64(k))})
 		if err != nil {
 			return s.abort(ctx, key, mu.UploadId, err)
 		}
 		done = append(done, types.CompletedPart{ETag: up.ETag, PartNumber: aws.Int32(pn)})
-		n, err = io.ReadFull(r, buf)
-		if err == io.EOF {
-			break
+		rest := n - k // 0, or the one byte read past the part
+		if rest > 0 {
+			buf[0] = buf[partSize]
 		}
-		if err != nil && err != io.ErrUnexpectedEOF {
+		if eof {
+			if rest == 0 {
+				break
+			}
+			n = rest // a last part of one byte
+			continue
+		}
+		m, err := fill(r, buf[rest:])
+		n = rest + m
+		if err == io.EOF {
+			eof = true
+		} else if err != nil {
 			return s.abort(ctx, key, mu.UploadId, err)
+		}
+		if n == 0 {
+			break
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -202,9 +251,21 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, meta files.Met
 	}
 	if _, err := s.c.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: &s.bucket, Key: &key,
 		UploadId: mu.UploadId, MultipartUpload: &types.CompletedMultipartUpload{Parts: done}}); err != nil {
+		s.undo(ctx, key)
 		return s.abort(ctx, key, mu.UploadId, err)
 	}
 	return nil
+}
+
+// undo deletes key after a commit call failed, in case the store kept the
+// object anyway (the answer was lost, or the context ended after the store
+// committed). It runs even when ctx is done, within abortWithin.
+func (s *Store) undo(ctx context.Context, key string) {
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortWithin)
+	defer cancel()
+	if _, err := s.c.DeleteObject(dctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &key}); err != nil {
+		s.log.WarnContext(ctx, "files/s3: delete after a failed upload failed; Reconcile removes the object", "key", key, "err", s.wrap(err))
+	}
 }
 
 // abort ends a multipart upload that failed, so its parts aren't kept (and
@@ -257,12 +318,27 @@ func (s *Store) OpenRange(ctx context.Context, key string, offset, length int64)
 		}
 		return io.NopCloser(strings.NewReader("")), nil
 	}
-	rng := "bytes=" + strconv.FormatInt(offset, 10) + "-"
-	if length > 0 {
-		rng += strconv.FormatInt(offset+length-1, 10)
+	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
+	if offset > 0 || length > 0 {
+		// The whole object goes without a Range: S3 refuses "bytes=0-" on an
+		// empty object.
+		rng := "bytes=" + strconv.FormatInt(offset, 10) + "-"
+		if length > 0 {
+			rng += strconv.FormatInt(offset+length-1, 10)
+		}
+		in.Range = &rng
 	}
-	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key, Range: &rng})
+	out, err := s.c.GetObject(ctx, in)
 	if err != nil {
+		var ae smithy.APIError
+		if errors.As(err, &ae) && ae.ErrorCode() == "InvalidRange" {
+			// The range starts at or past the end: nothing to read, as a
+			// local file gives, unless the object is missing.
+			if _, err := s.Stat(ctx, key); err != nil {
+				return nil, err
+			}
+			return io.NopCloser(strings.NewReader("")), nil
+		}
 		return nil, s.wrap(err)
 	}
 	return out.Body, nil
@@ -339,7 +415,7 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]string, er
 	var keys []string
 	start := after
 	for len(keys) < limit {
-		in := &s3.ListObjectsV2Input{Bucket: &s.bucket, MaxKeys: aws.Int32(int32(min(limit-len(keys), 1000)))}
+		in := &s3.ListObjectsV2Input{Bucket: &s.bucket, MaxKeys: aws.Int32(1000)}
 		if start != "" {
 			in.StartAfter = aws.String(start)
 		}
@@ -352,6 +428,9 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]string, er
 			start = k
 			if files.ValidKey(k) {
 				keys = append(keys, k)
+				if len(keys) == limit {
+					return keys, nil
+				}
 			}
 		}
 		if !aws.ToBool(out.IsTruncated) || len(out.Contents) == 0 {

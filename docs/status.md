@@ -192,6 +192,12 @@
   in the root while it imports the SDK; the upload is written here because the
   SDK's upload manager is deprecated; with no keys set the SDK's default
   credential chain is used.
+- **Reviewed** by a second Claude session: it found that an empty object
+  couldn't be read whole (which would stop `Rebuild`), that a commit whose
+  answer was lost could leave an object behind, that an error arriving with
+  a part's last bytes was dropped, that exactly 5 MiB took three requests,
+  and that CI hid versitygw's log on failure. All fixed, with tests; the
+  rest went into A5 and the guide's list.
 - **Next:** M5, `filesschema`, the `files` skill, the guide and the
   CHANGELOG.
 

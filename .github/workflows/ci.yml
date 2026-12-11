@@ -82,9 +82,9 @@ jobs:
           docker run -d --rm --name files-s3 -p 127.0.0.1:7070:7070 -v "$data":/data \
             -e ROOT_ACCESS_KEY="$FILES_S3_ACCESS_KEY" -e ROOT_SECRET_KEY="$FILES_S3_SECRET_KEY" \
             versity/versitygw:v1.12.0 --port :7070 posix /data
+          trap 'docker logs files-s3 2>&1 | tail -50' EXIT
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:7070 && break; sleep 1; done
           go test -count=1 -v ./...
-          docker logs files-s3 | tail -20
 
       - name: Chromium checks (ADR 0003)
         if: matrix.os == 'ubuntu-latest' && matrix.go == '1.27.x'
