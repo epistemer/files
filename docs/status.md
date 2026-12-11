@@ -104,3 +104,17 @@
   reachable from here): twelve findings, all handled before the lock.
 - **Next:** M1, the core model and `files/local`.
 
+## 2026-12-11: M1, the core model and the local store
+
+- **Landed:** the module (`go 1.26.0`), `File` and its getters, `ValidKey`,
+  key generation, name cleaning (UTF-8, last path element, NFC, no control,
+  bidi or zero-width characters, cut at 255 bytes on a rune boundary with the
+  extension kept), the `Store` interface with `Meta.Private`, every error of
+  §9, `files/local` over `os.OpenRoot` (sharded, temp file, `fsync`, rename,
+  `fsync` of the shard directories, stale temps removed), and `filestest`'s
+  memory store, clock and `TestStore` conformance suite. CI on Go 1.26 and
+  1.27, Linux, macOS and Windows, with staticcheck.
+- **Decided for you (Claude), additive, overturnable:** amendment A2, the
+  few names M1 needed beside the drafted ones (interface.md §12).
+- **Next:** M2, the index, `Put`, `Claim`, `Release` and the sweeper.
+

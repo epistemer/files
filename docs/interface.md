@@ -579,3 +579,22 @@ link made inside the app's transaction, `WithPrivateDefault`, the subject
 kept out of the token, secrets checked at every read, the token's layout,
 each error case, the token in logs and redirects, a one-hour cap, the word
 "served", `File.Private`, and public images without scopes).
+
+### A2. What M1 adds beside the drafted names (2026-12-11, additive)
+
+Building M1 needed a few exported names the draft didn't list; each is
+additive (neozp D19) and epistemer can overturn it:
+
+- `files.KeyLen` (32) and `files.MaxNameLen` (255), the two limits §4 states.
+- `files.Clock`, the interface `WithClock` takes: `Now() time.Time`.
+- `local.(*Store).Close`, which releases the directory, and
+  `local.(*Store).RemoveTemp(before time.Time) (int, error)`, which removes
+  the temp files a crashed `Put` left. `local.New` calls it for files older
+  than 15 minutes (the default `pending_ttl`); `Reconcile` will call it with
+  the app's.
+- `filestest.NewMemory()`, the in-memory `Store`, and `filestest.NewClock(t)`,
+  so an app's own tests and the conformance suite can use them before M2
+  brings `filestest.New`.
+- A file name loses carriage returns and line feeds outright (they are
+  control characters), rather than turning into spaces.
+
