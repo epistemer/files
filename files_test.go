@@ -162,12 +162,34 @@ func TestPendingCaps(t *testing.T) {
 	put(t, f, "c.png", png)
 
 	cfg2 := filestest.DefaultConfig()
+	cfg2.MaxSize = int64(len(png))
 	cfg2.MaxPendingBytes = int64(len(png))
 	g := filestest.NewWith(t, cfg2)
 	put(t, g, "a.png", png)
 	if _, err := g.Put(ctx, "b.png", bytes.NewReader(png)); !errors.Is(err, files.ErrTooManyPending) {
 		t.Fatalf("over max_pending_bytes: %v", err)
 	}
+
+	// An upload in progress counts for all it may still grow to.
+	cfg3 := filestest.DefaultConfig()
+	cfg3.MaxSize = 4000
+	cfg3.MaxPendingBytes = 7500
+	h := filestest.NewWith(t, cfg3)
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() { _, err := h.Put(ctx, "slow.png", pr); done <- err }()
+	if _, err := pw.Write(append(append([]byte{}, png...), make([]byte, 3100)...)); err != nil { // past the sniffed prefix: the record is written
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if _, err := h.Put(ctx, "b.png", bytes.NewReader(png)); !errors.Is(err, files.ErrTooManyPending) {
+		t.Fatalf("beside an upload in progress: %v", err)
+	}
+	_ = pw.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	put(t, h, "b.png", png) // filled in at its real size, it leaves room
 }
 
 func TestPrivate(t *testing.T) {
@@ -405,7 +427,9 @@ func TestRunOnce(t *testing.T) {
 
 // Claims racing the sweeper never leave a kept record without its blob.
 func TestClaimVersusSweep(t *testing.T) {
-	f := filestest.New(t)
+	cfg := filestest.DefaultConfig()
+	cfg.MaxSize = 1 << 20
+	f := filestest.NewWith(t, cfg)
 	clock := filestest.ClockOf(t, f)
 	var mu sync.Mutex
 	held := map[string]bool{}
@@ -521,5 +545,157 @@ func TestCompact(t *testing.T) {
 	}
 	if got, err := g.Stat(ctx, a.Key); err != nil || got != a {
 		t.Fatalf("after Compact: %+v, %v", got, err)
+	}
+}
+
+// Release only queues: a record that holds the key before the sweeper's
+// second question keeps the file (guarantee 3).
+func TestReleaseQueues(t *testing.T) {
+	f := filestest.New(t)
+	clock := filestest.ClockOf(t, f)
+	a := put(t, f, "a.png", png)
+	if err := f.Claim(ctx, []string{a.Key}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Release(ctx, []string{a.Key}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := filestest.StoreOf(t, f).Stat(ctx, a.Key); err != nil { // not deleted at once
+		t.Fatal(err)
+	}
+	if err := f.Claim(ctx, []string{a.Key}); !errors.Is(err, files.ErrReleased) {
+		t.Fatalf("Claim of a released file: %v", err)
+	}
+	clock.Advance(2 * time.Minute)
+	filestest.Sweep(t, f, filestest.Held(a.Key)) // another record took it meanwhile
+	if state(t, f, a.Key) != files.Kept {
+		t.Fatal("not rescued")
+	}
+	filestest.SetInUse(t, f, filestest.Held()) // that record goes too
+	if err := f.Release(ctx, []string{a.Key}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	filestest.Sweep(t, f, filestest.Held())
+	if _, err := f.Stat(ctx, a.Key); !errors.Is(err, files.ErrNotFound) {
+		t.Fatalf("released and unheld: %v", err)
+	}
+	filestest.AssertNoOrphans(t, f)
+}
+
+// slowDelete blocks Delete until it is let go.
+type slowDelete struct {
+	*filestest.Memory
+	started, release chan struct{}
+}
+
+func (s *slowDelete) Delete(ctx context.Context, key string) error {
+	close(s.started)
+	<-s.release
+	return s.Memory.Delete(ctx, key)
+}
+
+// A rescue that comes while the blob is being deleted waits, and never keeps
+// a record whose blob is gone.
+func TestRescueDuringDelete(t *testing.T) {
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "i.db"), 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := &slowDelete{Memory: filestest.NewMemory(), started: make(chan struct{}), release: make(chan struct{})}
+	clock := filestest.NewClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	var mu sync.Mutex
+	held := false
+	inUse := func(_ context.Context, keys []string) (map[string]bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		m := map[string]bool{}
+		for _, k := range keys {
+			m[k] = held
+		}
+		return m, nil
+	}
+	f, err := files.New(store, db, filestest.DefaultConfig(), inUse, files.WithClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := put(t, f, "a.png", png)
+	if err := f.Claim(ctx, []string{a.Key}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Release(ctx, []string{a.Key}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	swept := make(chan error)
+	go func() { swept <- f.Sweep(ctx) }()
+	<-store.started // the blob is being deleted
+	mu.Lock()
+	held = true
+	mu.Unlock()
+	released := make(chan error)
+	go func() { released <- f.Release(ctx, []string{a.Key}) }() // would take it back to Kept
+	select {
+	case <-released:
+		t.Fatal("the rescue didn't wait for the delete")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(store.release)
+	if err := <-swept; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Stat(ctx, a.Key); !errors.Is(err, files.ErrNotFound) {
+		t.Fatalf("a record outlived its blob: %v", err)
+	}
+}
+
+// An upload that outlasts pending_ttl is swept, and leaves nothing.
+func TestUploadOutlastsPendingTTL(t *testing.T) {
+	f := filestest.New(t)
+	clock := filestest.ClockOf(t, f)
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() { _, err := f.Put(ctx, "slow.png", pr); done <- err }()
+	if _, err := pw.Write(append(append([]byte{}, png...), make([]byte, 3100)...)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	clock.Advance(16 * time.Minute)
+	filestest.Sweep(t, f, filestest.Held())
+	clock.Advance(2 * time.Minute)
+	filestest.Sweep(t, f, filestest.Held())
+	_ = pw.Close()
+	if err := <-done; err == nil {
+		t.Fatal("Put succeeded for a swept upload")
+	}
+	filestest.AssertNoOrphans(t, f)
+	if n := len(filestest.StoreOf(t, f).Keys()); n != 0 {
+		t.Fatalf("%d blobs left", n)
+	}
+
+	// One that finishes in time starts its pending_ttl when Put returns.
+	g := filestest.New(t)
+	gclock := filestest.ClockOf(t, g)
+	pr2, pw2 := io.Pipe()
+	done2 := make(chan error, 1)
+	var file files.File
+	go func() { var err error; file, err = g.Put(ctx, "slow.png", pr2); done2 <- err }()
+	if _, err := pw2.Write(append(append([]byte{}, png...), make([]byte, 3100)...)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	gclock.Advance(14 * time.Minute)
+	_ = pw2.Close()
+	if err := <-done2; err != nil {
+		t.Fatal(err)
+	}
+	gclock.Advance(2 * time.Minute) // 16 minutes after the start, 2 after Put returned
+	filestest.Sweep(t, g, filestest.Held())
+	if state(t, g, file.Key) != files.Pending {
+		t.Fatal("swept before pending_ttl from Put's return")
 	}
 }

@@ -102,6 +102,7 @@ func (f *Files) Sweep(ctx context.Context) error {
 		for _, c := range rel {
 			if held[c.key] {
 				rescued := false
+				unlock := f.lock(c.key)
 				_ = f.write(func(files, pending *bolt.Bucket) error {
 					rescued = false
 					v := files.Get([]byte(c.key))
@@ -115,13 +116,14 @@ func (f *Files) Sweep(ctx context.Context) error {
 					rescued = true
 					return setState(files, pending, c.key, cur, Kept, now)
 				})
+				unlock()
 				if rescued {
 					f.log.Warn("files: a releasing file is held again; kept it", "key", c.key)
 					f.record(c.key, Kept, "rescue")
 				}
 				continue
 			}
-			f.remove(ctx, c.key, "sweep")
+			f.remove(ctx, c.key, c.at, "sweep")
 		}
 	}
 	return nil
@@ -257,7 +259,9 @@ func (f *Files) Rebuild(ctx context.Context) error {
 	}
 	for _, k := range missing {
 		to := Pending
-		if held[k] {
+		// Without InUse nothing would sweep a pending file, so it comes back
+		// kept: the safe side, and it can't fill the pending caps.
+		if held[k] || f.inUse == nil {
 			to = Kept
 		}
 		if err := f.restore(ctx, k, to, "rebuild"); err != nil {
@@ -320,15 +324,20 @@ func (f *Files) restore(ctx context.Context, key string, to State, cause string)
 	}
 	now := f.now()
 	r.Created = now
+	wrote := false
 	if err := f.write(func(files, pending *bolt.Bucket) error {
+		wrote = false
 		if files.Get([]byte(key)) != nil {
 			return nil
 		}
+		wrote = true
 		return setState(files, pending, key, r, to, now)
 	}); err != nil {
 		return ErrBackend.Wrap(err)
 	}
-	f.record(key, to, cause)
+	if wrote {
+		f.record(key, to, cause)
+	}
 	return nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -110,6 +111,18 @@ func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) 
 	}
 	now := f.now()
 	var drop, keep []string
+	// Lock the held keys, sorted, so taking one back to Kept can't meet a
+	// delete in progress.
+	var locked []string
+	for _, k := range keys {
+		if held[k] && !slices.Contains(locked, k) {
+			locked = append(locked, k)
+		}
+	}
+	slices.Sort(locked)
+	for _, k := range locked {
+		defer f.lock(k)()
+	}
 	err = f.write(func(files, pending *bolt.Bucket) error {
 		drop, keep = drop[:0], keep[:0]
 		for _, k := range keys {
@@ -136,8 +149,6 @@ func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) 
 					return err
 				}
 				drop = append(drop, k)
-			default:
-				drop = append(drop, k)
 			}
 		}
 		return nil
@@ -148,16 +159,25 @@ func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) 
 	for _, k := range keep {
 		f.record(k, Kept, "release")
 	}
+	// The sweeper deletes them after release_grace, asking InUse again, so a
+	// record that holds one of them meanwhile keeps it (guarantee 3).
 	for _, k := range drop {
 		f.record(k, Releasing, "release")
-		f.remove(ctx, k, "release") // best effort; the sweeper repeats it
 	}
 	return nil
 }
 
-// remove deletes a Releasing file's blob, then its record. A failure leaves
-// it Releasing with a fresh state_at, so the sweeper waits a grace again.
-func (f *Files) remove(ctx context.Context, key, cause string) bool {
+// remove deletes a Releasing file's blob, then its record, if the record is
+// still Releasing at the state_at the caller read. It holds key's lock
+// throughout, so no rescue can keep the record while its blob goes. A failed
+// delete leaves it Releasing with a fresh state_at, so the sweeper waits a
+// grace again.
+func (f *Files) remove(ctx context.Context, key string, at time.Time, cause string) bool {
+	defer f.lock(key)()
+	r, err := f.get(key)
+	if err != nil || r.State != Releasing || !r.StateAt.Equal(at) {
+		return false // gone, rescued or touched since the caller read it
+	}
 	if err := f.store.Delete(ctx, key); err != nil {
 		f.log.Warn("files: delete failed; will retry", "key", key, "error", err)
 		_ = f.write(func(files, pending *bolt.Bucket) error {
@@ -173,18 +193,10 @@ func (f *Files) remove(ctx context.Context, key, cause string) bool {
 		})
 		return false
 	}
-	err := f.write(func(files, pending *bolt.Bucket) error {
-		v := files.Get([]byte(key))
-		if v == nil {
-			return nil
-		}
-		if r, err := unmarshal(v); err == nil && r.State != Releasing {
-			return nil // rescued meanwhile: its blob is gone, which Reconcile reports
-		}
+	if err := f.write(func(files, pending *bolt.Bucket) error {
 		_ = pending.Delete([]byte(key))
 		return files.Delete([]byte(key))
-	})
-	if err != nil {
+	}); err != nil {
 		return false
 	}
 	f.record(key, Deleted, cause)

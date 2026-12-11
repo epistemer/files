@@ -87,8 +87,10 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 
 	key := newKey()
 	now := f.now()
+	// Until it is filled in, a record's Size is what the upload may still
+	// grow to, so uploads in progress count fully against max_pending_bytes.
 	rec := record{State: Pending, StateAt: now, Created: now, Scope: o.scope, Private: private,
-		Name: cleanName(name, ctype), ContentType: ctype}
+		Name: cleanName(name, ctype), ContentType: ctype, Size: limit}
 	if err := f.write(func(files, pending *bolt.Bucket) error {
 		n := pending.Stats().KeyN
 		if n >= f.cfg.FilesMaxPendingFiles() {
@@ -103,7 +105,7 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 				}
 			}
 		}
-		if bytes >= f.cfg.FilesMaxPendingBytes() {
+		if bytes+limit > f.cfg.FilesMaxPendingBytes() {
 			return ErrTooManyPending
 		}
 		return setState(files, pending, key, rec, Pending, now)
@@ -131,20 +133,36 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 		return File{}, ErrBackend.Wrap(err)
 	}
 	rec.Size, rec.SHA256 = cr.n, hex.EncodeToString(h.Sum(nil))
+	filled := false
 	if err := f.write(func(files, pending *bolt.Bucket) error {
+		filled = false
 		v := files.Get([]byte(key))
 		if v == nil {
-			return ErrNotFound
+			return nil
 		}
 		cur, err := unmarshal(v)
 		if err != nil {
 			return err
 		}
-		cur.Size, cur.SHA256 = rec.Size, rec.SHA256
+		if cur.State != Pending {
+			return nil // swept while it uploaded; the sweeper removes the record
+		}
+		filled = true
+		// The pending_ttl bound (guarantee 2) runs from here, when Put returns.
+		rec.StateAt = f.now()
+		cur.Size, cur.SHA256, cur.StateAt = rec.Size, rec.SHA256, rec.StateAt
 		return files.Put([]byte(key), cur.marshal())
 	}); err != nil {
 		// The blob and a pending record stay; the sweeper settles them.
 		return File{}, ErrBackend.Wrap(err)
+	}
+	if !filled {
+		// The upload outlasted pending_ttl and the sweeper took its record:
+		// nothing may hold this key, so its blob goes too.
+		if err := f.store.Delete(context.WithoutCancel(ctx), key); err != nil {
+			f.log.Error("files: a blob outlived its record; Reconcile removes it", "key", key, "error", err)
+		}
+		return File{}, ErrBackend.Wrap(errString("files: the upload took longer than pending_ttl"))
 	}
 	return rec.file(key), nil
 }

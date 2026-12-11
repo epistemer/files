@@ -35,7 +35,7 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
    moves `Pending` to `Releasing` by a compare-and-swap on `(state, state_at)`,
    waits `release_grace`, and asks `InUse` again before it deletes the blob.
    The guarantee holds within one stated bound: the record commits within
-   `pending_ttl` of `Put` (ADR 0002).
+   `pending_ttl` of `Put` returning (ADR 0002, A3).
 3. **`Release` never deletes a file another record holds.** It asks `InUse`
    first; a key still held goes back to `Kept`.
 4. **A key is never a path.** Every `Store` calls `ValidKey` first
@@ -210,8 +210,9 @@ state: Pending | Kept | Releasing
 - `Put` writes the record `Pending` first, then the blob, then fills the
   record in. `Claim` sets `Kept` (`ErrReleased` on a `Releasing` key).
 - `Release` asks `InUse` first; a held key goes back to `Kept`; otherwise it
-  sets `Releasing` and deletes at once if the store is fast; a failed delete
-  stays `Releasing` and the sweeper retries with backoff.
+  sets `Releasing`, and the sweeper deletes it after `release_grace`, asking
+  `InUse` again first (A3); a failed delete stays `Releasing` and the sweeper
+  retries a grace later.
 - `(*Files).Run(ctx) error` is the sweeper's loop (D16): `Pending` files older
   than `pending_ttl` are checked with `InUse`; a held one becomes `Kept` with a
   warning; an unheld one goes `Pending` to `Releasing` by compare-and-swap, and
@@ -622,4 +623,24 @@ overturn it:
   that `New` made. `Held()` with no keys holds nothing.
 - Times in a `File` are UTC with no monotonic reading, so a `File` that `Put`
   returns equals the one `Stat` reads back.
+
+A review of M2 found three ways a file could be lost; closing them changed
+what the draft said in three places, each toward keeping files:
+
+- `Release` no longer deletes at once. Between its `InUse` question and the
+  delete, another record could commit and `Claim` the key, and the file
+  would go anyway. It now only marks the file `Releasing`; the sweeper
+  deletes it after `release_grace` with a second question, as it does for
+  pending files, so guarantee 3 holds within the same bound as guarantee 2.
+- Deleting a blob and taking its key back to `Kept` exclude each other
+  (a lock per key), so a rescue never keeps a record whose blob is going.
+- The `pending_ttl` bound runs from when `Put` returns, not from when the
+  upload started: filling the record in refreshes its `state_at`. An upload
+  that outlasts `pending_ttl` loses its record to the sweeper and `Put`
+  deletes the blob and fails, rather than leaving a blob with no record.
+- `max_pending_bytes` counts an upload in progress at its limit (`max_size`
+  or a lower `MaxSize`) until it is filled in, so concurrent uploads can't
+  pass the cap together.
+- `Rebuild` under `WithoutInUse` brings files back `Kept`, since nothing
+  would sweep a pending one.
 

@@ -140,4 +140,8 @@
 - **Decided for you (Claude), additive, overturnable:** amendment A3
   (interface.md §12): `Sweep`, `Each` and `Entry`, `State.String`,
   `Compact`'s destination argument, and `filestest`'s helpers.
+- **Reviewed** by a second Claude session: three races that could lose a
+  file (a `Release` racing a new `Claim`, a rescue racing a delete, an upload
+  outlasting `pending_ttl`) and an uncounted byte cap. All fixed with a test
+  each; A3 records where that changed the draft (`Release` now queues).
 - **Next:** M3, `Serve` and A1's `Link` and `ServeLink`.
