@@ -82,3 +82,25 @@
 - **Waiting on you:** the lock (a Decision on the board, "files: lock
   interface.md"), with §11's eight points; answer none and they take their
   defaults.
+
+## 2026-12-11: amendment A1, private files, and the lock
+
+- **Why:** ZaynPay, the first real app, keeps identity photos, receipts,
+  proofs and ticket attachments that only their uploader and named roles may
+  open, through expiring addresses, with each staff opening recorded (its
+  FN-10). neozp D18 locks this interface once it covers that.
+- **Landed:** amendment A1 in [interface.md](interface.md) §6.1 and §12:
+  private files (`Private`, `Public`, `WithPrivateDefault`), and `Link` and
+  `ServeLink`: a signed link bound to who opens it, expiring after
+  `link_ttl` (5 minutes, at most an hour). `Serve` refuses private files.
+  Three settings and three errors. Status is now **locked** (D18); §11's
+  eight points took their defaults.
+- **Decided for you (Claude), additive under neozp D19, overturnable:** A1's
+  six points (§12): links through the app, not the bucket; a required
+  subject kept out of the token; the record of an opening is the app's, in
+  its own transaction; a link good for every range until it expires;
+  private fails closed; one error for every bad link.
+- **Reviewed** by a second Claude session (the other family's CLI isn't
+  reachable from here): twelve findings, all handled before the lock.
+- **Next:** M1, the core model and `files/local`.
+

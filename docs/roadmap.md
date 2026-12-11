@@ -18,15 +18,15 @@ Second of the three new packages (neozp decision D5), after message delivery.
 | ☑ | M0.3 Spikes for the risky decisions | S1 to S4 recorded as [ADRs 0001–0004](adr/) (2026-12-01); two parts wait for a library to run against: S3's Confab-on-files run and S4's files-backed 413 in a browser (both become acceptance tests of the first build milestone), and Firefox |
 | ☑ | M0.3b epistemer answers the brief's open questions (§11) | answered 2026-12-02: every default of Q1–Q13 taken (neozp D13) |
 | ☑ | M0.4a `docs/interface.md` drafted from the answers | [interface.md](interface.md) (2026-12-02), eight open points in §11 with defaults |
-| ☐ | M0.4 `docs/interface.md`, locked by epistemer | locked (board: "files: lock interface.md"); the build milestones below start |
+| ☑ | M0.4 `docs/interface.md`, locked by epistemer | locked 2026-12-11 under neozp D18, after amendment A1 (private files and their links); §11's points took their defaults |
 
-## Build (planned at the draft; fixed at the lock)
+## Build (fixed at the lock, 2026-12-11)
 
 | ✓ | Item | Done when |
 |---|---|---|
 | ☐ | M1 core model: `File`, `ValidKey`, name cleaning, the `Store` interface, `files/local`, `filestest` (memory store, clock, `TestStore`) | `local` and `memory` pass `TestStore`; `-race` |
 | ☐ | M2 the index, `Put`/`PutHeader`/`Open`/`Stat`, `Claim`/`Release`, the sweeper (`Run`), `Reconcile`, `Rebuild`, caps | the spikes' kill points and interleavings (ADR 0002) are tests; `AssertNoOrphans` and `AssertSettled` pass |
-| ☐ | M3 `Serve` | the header tests (ADR 0003) pass; Chromium checks run in a test (inline PDF with and without the option) |
+| ☐ | M3 `Serve`, and A1's private files: `Private`, `Link`, `ServeLink` | the header tests (ADR 0003) pass; Chromium checks run in a test (inline PDF with and without the option); `Serve` refuses a private file; a forged, expired, altered and other-subject link are all `ErrLink`; a rotated secret still opens the old link and a dropped one doesn't |
 | ☐ | M4 `files/s3` and `files/wire` | the S3 `TestStore` against an S3-compatible service in CI (ADR 0001) |
 | ☐ | M5 `filesschema` and the `files` skill; guide (the `InUse` rule, the commit-within-TTL bound, the fetcher rules); CHANGELOG | docs complete; a cross-model review of the code |
 | ☐ | M6 ui's `StoredOf` (an amendment asked of ui) and Confab's move: `files.go` and the four sequences gone | Confab's CI green on the release; the Confab-on-files run and the files-backed 413 browser run (the spikes' two open parts) pass |
