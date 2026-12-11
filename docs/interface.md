@@ -623,3 +623,32 @@ overturn it:
 - Times in a `File` are UTC with no monotonic reading, so a `File` that `Put`
   returns equals the one `Stat` reads back.
 
+### A4. What M3 adds and settles (2026-12-11, additive)
+
+Building `Serve`, `Link` and `ServeLink` settled these; each is additive
+(neozp D19) and epistemer can overturn it:
+
+- `Inline(types...)` replaces the default list rather than adding to it, as
+  ADR 0003's spike did, so a route says exactly what it shows inline.
+  `files.DefaultInline()` returns a copy of the default list, so a route that
+  wants images and PDF writes `Inline(append(files.DefaultInline(),
+  "application/pdf")...)`. The default list is PNG, JPEG, GIF, WebP and AVIF;
+  MP3, Ogg, MP4, FLAC and WAV audio; MP4, WebM and Ogg video.
+- `?download` with any value, or none, sends an attachment.
+- A `Range` with more than one range, or another unit, is answered whole
+  (`200`), as RFC 9110 allows; one range past the end is `416` with
+  `Content-Range: bytes */size`. `If-Range` is honoured with a strong
+  comparison. `Last-Modified` is the time the file was put.
+- `Content-Disposition` always carries an ASCII `filename` (other characters,
+  `"`, `\` and `%` become `_`), and `filename*=UTF-8''…` too when the name
+  isn't plain ASCII.
+- `Link.Expires` is in whole seconds, as the token carries it; `link_ttl`
+  over an hour is cut to an hour and zero or less means 5 minutes, beside the
+  config's own bounds.
+- When the store has lost a file the index still lists, `Serve` returns
+  `ErrNotFound`, `ServeLink` returns `ErrLink`, both log it, and neither has
+  written a header the route's error page would inherit.
+- The Chromium checks live in `internal/chrometest`, a module of their own so
+  chromedp never becomes a dependency of files. CI runs them on Linux with
+  Chrome installed; elsewhere they skip.
+

@@ -56,3 +56,12 @@ jobs:
 
       - name: Test
         run: go test -race -count=1 ./...
+
+      - name: Chromium checks (ADR 0003)
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.27.x'
+        working-directory: internal/chrometest
+        env:
+          FILES_CHROME: '1'
+        run: |
+          go vet ./...
+          go test -count=1 -v ./...

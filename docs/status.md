@@ -141,3 +141,24 @@
   (interface.md §12): `Sweep`, `Each` and `Entry`, `State.String`,
   `Compact`'s destination argument, and `filestest`'s helpers.
 - **Next:** M3, `Serve` and A1's `Link` and `ServeLink`.
+
+## 2026-12-11: M3, Serve and private files' links
+
+- **Landed:** `Serve` with §6's headers (`attachment` unless the route lists
+  the type inline, never SVG, HTML or PDF by default; `nosniff`; the sandbox
+  CSP; PDF's own headers when a route lists it), conditional requests and
+  `HEAD` answered from the index, one range sent to the store as exactly that
+  range; and A1's `Link` and `ServeLink`: the 87-character token, the MAC
+  over the subject, both secrets read at every call, `private, no-store` and
+  `no-referrer` on the link's answer. `Serve` refuses a private file.
+- **Tested:** every header per type; names in Arabic, with quotes and with
+  `%`; `304`, `206`, `416` and what reached the store for each; a forged,
+  altered, expired, other-subject, other-scope, short, padded and released
+  link are all `ErrLink`; a rotated secret still opens an old link and a
+  dropped one doesn't. The Chromium checks (HTML and SVG never run a script,
+  PDF downloads unless listed, names arrive intact, a link to a private PDF
+  opens in the viewer) run in CI; Chrome isn't installable where this was
+  built, so their first run is CI's.
+- **Decided for you (Claude), additive, overturnable:** amendment A4
+  (interface.md §12).
+- **Next:** M4, `files/s3` and `files/wire`.
