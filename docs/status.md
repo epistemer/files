@@ -201,3 +201,19 @@
 - **Next:** M5, `filesschema`, the `files` skill, the guide and the
   CHANGELOG.
 
+## 2026-12-11: M5, filesschema, the guide, the skill and the CHANGELOG
+
+- **Landed:** `files/filesschema`, a module of its own, whose group a toy
+  app's generated settings check against `files.Config`, `local.Config` and
+  the S3 and wire getters, with §7's defaults and ranges; `docs/guide.md`
+  (wiring, the `InUse` rule, the commit bound, private links, S3, tests, the
+  fetcher rules); `skills/files/SKILL.md`; `CHANGELOG.md`; the README.
+- **Decided for you (Claude), additive, overturnable:** amendment A6: the S3
+  bucket and region are checked by `s3.New` rather than marked required in
+  cfgx, so an app on local disk needn't set them.
+- **Not done:** the roadmap asks for a cross-model review of the code;
+  Gemini's CLI is out of quota until about 2026-12-13 and isn't reachable from
+  the cloud, so it waits for the reminder of 2026-12-14. Each milestone had a
+  same-family review.
+- **Next:** M6 (ui's `StoredOf`, Confab's move) and the tags.
+

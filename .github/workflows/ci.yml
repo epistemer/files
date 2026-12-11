@@ -57,16 +57,16 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./...
 
-      - name: Nested modules (files/s3 on a fake S3, files/wire)
+      - name: Nested modules (files/s3 on a fake S3, files/wire, filesschema)
         run: |
-          for m in s3 wire; do
+          for m in s3 wire filesschema; do
             (cd "$m" && go build ./... && go vet ./... && go test -race -count=1 ./...)
           done
 
       - name: Run staticcheck on the nested modules
         if: matrix.os == 'ubuntu-latest' && matrix.go == '1.27.x'
         run: |
-          for m in s3 wire; do
+          for m in s3 wire filesschema; do
             (cd "$m" && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...)
           done
 
