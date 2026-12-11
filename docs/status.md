@@ -118,3 +118,26 @@
   few names M1 needed beside the drafted ones (interface.md §12).
 - **Next:** M2, the index, `Put`, `Claim`, `Release` and the sweeper.
 
+
+## 2026-12-11: M2, the index, Put, Claim, Release and the sweeper
+
+- **Landed:** the bbolt index of protobuf records (unknown fields kept for
+  later versions; a record that doesn't decode is set aside in its own
+  bucket and logged, never fatal), `Put` and `PutHeader` (the type sniffed
+  from the content, never the name; `image/*` never lets SVG through; the
+  intent record committed before the blob is written, so a crash leaves
+  nothing the sweeper can't find), `Open`, `Stat`, `Claim`, `Release`, the
+  two caps on pending files, the sweeper (`Sweep` and `Run`: `InUse` asked
+  twice, `release_grace` apart, with a compare-and-swap between), `Reconcile`,
+  `Rebuild` (an unflagged blob comes back private, A1), `Compact`, the
+  `Recorder`, and `filestest.New` with `AssertSettled`, `AssertNoOrphans` and
+  `AssertStored`.
+- **Tested:** the spikes' kill points and interleavings: a record that never
+  commits is swept, a forgotten `Claim` is rescued, a record that commits
+  between the sweeper's two questions keeps its file, and 300 `Put`s racing
+  `Claim` and the sweeper under `-race` leave no kept record without its blob
+  and no blob without a record.
+- **Decided for you (Claude), additive, overturnable:** amendment A3
+  (interface.md §12): `Sweep`, `Each` and `Entry`, `State.String`,
+  `Compact`'s destination argument, and `filestest`'s helpers.
+- **Next:** M3, `Serve` and A1's `Link` and `ServeLink`.

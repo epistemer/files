@@ -598,3 +598,28 @@ additive (neozp D19) and epistemer can overturn it:
 - A file name loses carriage returns and line feeds outright (they are
   control characters), rather than turning into spaces.
 
+### A3. What M2 adds beside the drafted names (2026-12-11, additive)
+
+Building M2 needed these; each is additive (neozp D19) and epistemer can
+overturn it:
+
+- `(*Files).Sweep(ctx) error`, one pass of the sweeper. `Run` calls it on its
+  interval; an app that runs the sweeper as a jobs task (neozp D15) calls it
+  from there, and tests call it directly.
+- `(*Files).Each(ctx, func(Entry) error) error` and `Entry{Key, State,
+  StateAt, File}`, a read of every record in key order, for an activity page,
+  an export and the tests' assertions.
+- `State.String()`.
+- `Compact` takes the destination, as messages' does: `(*Files).Compact(ctx,
+  dst *bolt.DB) error`. The app opens an empty file as `dst`, closes both
+  afterwards, moves `dst` over the old file and calls `New` again. The draft
+  wrote `Compact(ctx)` and said "as messages' does"; messages' needs the
+  destination, so this follows it.
+- In `filestest`: `Config` (a plain struct that meets `files.Config`) and
+  `DefaultConfig()`, whose `LinkSecret` is set; `NewWith(t, cfg, opts...)`
+  beside `New(t, opts...)`; and `ClockOf`, `StoreOf`, `SetInUse` and
+  `Held(keys...)`, which reach the clock, store and `InUse` behind a `Files`
+  that `New` made. `Held()` with no keys holds nothing.
+- Times in a `File` are UTC with no monotonic reading, so a `File` that `Put`
+  returns equals the one `Stat` reads back.
+

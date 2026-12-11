@@ -25,7 +25,7 @@ Second of the three new packages (neozp decision D5), after message delivery.
 | ✓ | Item | Done when |
 |---|---|---|
 | ☑ | M1 core model: `File`, `ValidKey`, name cleaning, the `Store` interface, `files/local`, `filestest` (memory store, clock, `TestStore`) | `local` and `memory` pass `TestStore`; `-race` (2026-12-11, PR #7) |
-| ☐ | M2 the index, `Put`/`PutHeader`/`Open`/`Stat`, `Claim`/`Release`, the sweeper (`Run`), `Reconcile`, `Rebuild`, caps | the spikes' kill points and interleavings (ADR 0002) are tests; `AssertNoOrphans` and `AssertSettled` pass |
+| ☑ | M2 the index, `Put`/`PutHeader`/`Open`/`Stat`, `Claim`/`Release`, the sweeper (`Run`), `Reconcile`, `Rebuild`, caps | the spikes' kill points and interleavings (ADR 0002) are tests; `AssertNoOrphans` and `AssertSettled` pass (2026-12-11, PR #8) |
 | ☐ | M3 `Serve`, and A1's private files: `Private`, `Link`, `ServeLink` | the header tests (ADR 0003) pass; Chromium checks run in a test (inline PDF with and without the option); `Serve` refuses a private file; a forged, expired, altered and other-subject link are all `ErrLink`; a rotated secret still opens the old link and a dropped one doesn't |
 | ☐ | M4 `files/s3` and `files/wire` | the S3 `TestStore` against an S3-compatible service in CI (ADR 0001) |
 | ☐ | M5 `filesschema` and the `files` skill; guide (the `InUse` rule, the commit-within-TTL bound, the fetcher rules); CHANGELOG | docs complete; a cross-model review of the code |

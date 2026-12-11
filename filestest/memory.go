@@ -133,3 +133,9 @@ func (c *Clock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 	c.mu.Unlock()
 }
+
+// Keys returns every stored key, sorted.
+func (m *Memory) Keys() []string {
+	keys, _ := m.List(context.Background(), "", int(^uint(0)>>1))
+	return keys
+}
