@@ -38,3 +38,13 @@ type Meta struct {
 type Presigner interface {
 	PresignGet(ctx context.Context, key string, ttl time.Duration, h http.Header) (string, error)
 }
+
+// Backend names the Store that files/wire builds from files.backend (§7).
+type Backend string
+
+// The backends files/wire knows. files.backend is required: there is no
+// fallback, so an app that forgot it fails at startup.
+const (
+	BackendLocal Backend = "local"
+	BackendS3    Backend = "s3"
+)
