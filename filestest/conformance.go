@@ -93,6 +93,24 @@ func TestStore(t *testing.T, newStore func(t *testing.T) files.Store) {
 		}
 	})
 
+	t.Run("Empty", func(t *testing.T) {
+		// An empty file is stored, stats as size 0 and reads as nothing,
+		// whole or from the start (Rebuild reads every orphan whole).
+		s := newStore(t)
+		k := key()
+		if err := s.Put(ctx, k, bytes.NewReader(nil), files.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := s.Stat(ctx, k); err != nil || m.Size != 0 {
+			t.Errorf("Stat of an empty blob: %+v, %v", m, err)
+		}
+		for _, n := range []int64{-1, 0} {
+			if got := read(t, s, k, 0, n); len(got) != 0 {
+				t.Errorf("read 0+%d of an empty blob: %q", n, got)
+			}
+		}
+	})
+
 	t.Run("Missing", func(t *testing.T) {
 		s := newStore(t)
 		k := key()

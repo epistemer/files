@@ -17,9 +17,9 @@
 |---|---|---|---|
 | `github.com/epistemer/files` | `files` | `Files`, `File`, `Put`, `PutHeader`, `Open`, `Stat`, `Claim`, `Release`, the sweeper (`Run`, `Reconcile`, `Rebuild`), `Serve`, private files and their links (`Private`, `Link`, `ServeLink`, §6.1), the `Store` interface, errors (§4–§6, §9) | `bbolt`, `cfgx` (its `Secret` type only, as auth's root), `errors`, `i18n`, `mimetype`, `golang.org/x/text` (NFC) |
 | | `files/local` | the local directory `Store` over `os.OpenRoot` (§5.1) | |
-| | `files/wire` | builds the `Store` from `files.backend` (§7) | `files/local`, `files/s3` |
 | | `files/filestest` | in-memory `Store` and index, test clock, `Assert*`, the `Store` conformance suite (§8) | |
 | `github.com/epistemer/files/s3` | `s3` | the S3-compatible `Store` over the AWS SDK for Go v2 (ADR 0001) | `files`, `aws-sdk-go-v2` |
+| `github.com/epistemer/files/wire` | `wire` | builds the `Store` from `files.backend` (§7); a module of its own (A5) | `files`, `files/local`, `files/s3` |
 | `github.com/epistemer/files/filesschema` | `filesschema` | the cfgx fragments for `files`, `files.local`, `files.s3` (§7) | `files`, `cfgx/dsl` |
 
 The root imports no cloud SDK and no `cfgx/dsl`. `files/fetch` (a guarded URL
@@ -35,7 +35,7 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
    moves `Pending` to `Releasing` by a compare-and-swap on `(state, state_at)`,
    waits `release_grace`, and asks `InUse` again before it deletes the blob.
    The guarantee holds within one stated bound: the record commits within
-   `pending_ttl` of `Put` (ADR 0002).
+   `pending_ttl` of `Put` returning (ADR 0002, A3).
 3. **`Release` never deletes a file another record holds.** It asks `InUse`
    first; a key still held goes back to `Kept`.
 4. **A key is never a path.** Every `Store` calls `ValidKey` first
@@ -43,7 +43,8 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
 5. **The content type is sniffed from the bytes, never from the file name.** The
    client's claim is ignored. `Accept("image/*")` never matches SVG.
 6. **Integrity.** `Put` computes a SHA-256 over the stream and keeps it in the
-   record and the object's metadata; it is the strong `ETag`.
+   record; it is the strong `ETag`. The object's metadata holds it only when
+   the store is given it (A5).
 7. **Bounded growth.** `max_size` is read from the stream, not the header;
    `max_pending_files` and `max_pending_bytes` bound pending records
    (`ErrTooManyPending`); `pending_ttl` is 15 minutes.
@@ -190,7 +191,7 @@ type Presigner interface {
   `ab/cd/abcd…`; `os.OpenRoot`; temp file, `fsync`, rename, `fsync` of the shard
   directories; stale `.tmp-*` older than `pending_ttl` removed at open and by
   `Reconcile`; mode `0640`, directories `0750`.
-- **`files/s3`**: `s3.New(ctx, cfg s3.Config) (*Store, error)`; single
+- **`files/s3`**: `s3.New(ctx, cfg s3.Config, opts ...s3.Option) (*Store, error)` (A5); single
   `PutObject` for small files, multipart above a threshold with part buffers
   bounded by a semaphore; name (percent-encoded), type and SHA-256 in object
   metadata, and the private flag (A1); one exact ranged `GetObject` per `OpenRange`; request checksums set
@@ -210,8 +211,9 @@ state: Pending | Kept | Releasing
 - `Put` writes the record `Pending` first, then the blob, then fills the
   record in. `Claim` sets `Kept` (`ErrReleased` on a `Releasing` key).
 - `Release` asks `InUse` first; a held key goes back to `Kept`; otherwise it
-  sets `Releasing` and deletes at once if the store is fast; a failed delete
-  stays `Releasing` and the sweeper retries with backoff.
+  sets `Releasing`, and the sweeper deletes it after `release_grace`, asking
+  `InUse` again first (A3); a failed delete stays `Releasing` and the sweeper
+  retries a grace later.
 - `(*Files).Run(ctx) error` is the sweeper's loop (D16): `Pending` files older
   than `pending_ttl` are checked with `InUse`; a held one becomes `Kept` with a
   warning; an unheld one goes `Pending` to `Releasing` by compare-and-swap, and
@@ -597,4 +599,158 @@ additive (neozp D19) and epistemer can overturn it:
   brings `filestest.New`.
 - A file name loses carriage returns and line feeds outright (they are
   control characters), rather than turning into spaces.
+
+### A3. What M2 adds beside the drafted names (2026-12-11, additive)
+
+Building M2 needed these; each is additive (neozp D19) and epistemer can
+overturn it:
+
+- `(*Files).Sweep(ctx) error`, one pass of the sweeper. `Run` calls it on its
+  interval; an app that runs the sweeper as a jobs task (neozp D15) calls it
+  from there, and tests call it directly.
+- `(*Files).Each(ctx, func(Entry) error) error` and `Entry{Key, State,
+  StateAt, File}`, a read of every record in key order, for an activity page,
+  an export and the tests' assertions.
+- `State.String()`.
+- `Compact` takes the destination, as messages' does: `(*Files).Compact(ctx,
+  dst *bolt.DB) error`. The app opens an empty file as `dst`, closes both
+  afterwards, moves `dst` over the old file and calls `New` again. The draft
+  wrote `Compact(ctx)` and said "as messages' does"; messages' needs the
+  destination, so this follows it.
+- In `filestest`: `Config` (a plain struct that meets `files.Config`) and
+  `DefaultConfig()`, whose `LinkSecret` is set; `NewWith(t, cfg, opts...)`
+  beside `New(t, opts...)`; and `ClockOf`, `StoreOf`, `SetInUse` and
+  `Held(keys...)`, which reach the clock, store and `InUse` behind a `Files`
+  that `New` made. `Held()` with no keys holds nothing.
+- Times in a `File` are UTC with no monotonic reading, so a `File` that `Put`
+  returns equals the one `Stat` reads back.
+
+A review of M2 found three ways a file could be lost; closing them changed
+what the draft said in three places, each toward keeping files:
+
+- `Release` no longer deletes at once. Between its `InUse` question and the
+  delete, another record could commit and `Claim` the key, and the file
+  would go anyway. It now only marks the file `Releasing`; the sweeper
+  deletes it after `release_grace` with a second question, as it does for
+  pending files, so guarantee 3 holds within the same bound as guarantee 2.
+- Deleting a blob and taking its key back to `Kept` exclude each other
+  (a lock per key), so a rescue never keeps a record whose blob is going.
+- The `pending_ttl` bound runs from when `Put` returns, not from when the
+  upload started: filling the record in refreshes its `state_at`. An upload
+  that outlasts `pending_ttl` loses its record to the sweeper and `Put`
+  deletes the blob and fails, rather than leaving a blob with no record.
+- `max_pending_bytes` counts an upload in progress at its limit (`max_size`
+  or a lower `MaxSize`) until it is filled in, so concurrent uploads can't
+  pass the cap together.
+- `Rebuild` under `WithoutInUse` brings files back `Kept`, since nothing
+  would sweep a pending one.
+
+### A4. What M3 adds and settles (2026-12-11, additive)
+
+Building `Serve`, `Link` and `ServeLink` settled these; each is additive
+(neozp D19) and epistemer can overturn it:
+
+- `Inline(types...)` replaces the default list rather than adding to it, as
+  ADR 0003's spike did, so a route says exactly what it shows inline.
+  `files.DefaultInline()` returns a copy of the default list, so a route that
+  wants images and PDF writes `Inline(append(files.DefaultInline(),
+  "application/pdf")...)`. The default list is PNG, JPEG, GIF, WebP and AVIF;
+  MP3, Ogg, MP4, FLAC and WAV audio; MP4, WebM and Ogg video.
+- `Inline` matches by media type, so `Inline("text/plain")` lists the sniffed
+  `text/plain; charset=utf-8`.
+- `?download` with any value, or none, sends an attachment.
+- `Serve` checks that a file is private before it checks the scope, so a
+  route in another scope gets `ErrNotFound` for a private file, never
+  `ErrScope`.
+- A `Range` with more than one range, or another unit, is answered whole
+  (`200`), as RFC 9110 allows; one range past the end is `416` with
+  `Content-Range: bytes */size`. Positions are digits only (a sign is
+  `416`), and one too large to hold runs to the end of the file. `If-Range` is honoured with a strong
+  comparison. `Last-Modified` is the time the file was put.
+- `Content-Disposition` always carries an ASCII `filename` (other characters,
+  `"`, `\` and `%` become `_`), and `filename*=UTF-8''…` too when the name
+  isn't plain ASCII.
+- `Link.Expires` is in whole seconds, as the token carries it, rounded up so
+  a link never expires before its ttl; `link_ttl`
+  over an hour is cut to an hour and zero or less means 5 minutes, beside the
+  config's own bounds.
+- When the store has lost a file the index still lists, `Serve` returns
+  `ErrNotFound`, `ServeLink` returns `ErrLink`, both log it, and neither has
+  written a header the route's error page would inherit.
+- The Chromium checks live in `internal/chrometest`, a module of their own so
+  chromedp never becomes a dependency of files. CI runs them on Linux with
+  Chrome installed; elsewhere they skip.
+
+### A5. What M4 adds and settles (2026-12-11, additive)
+
+Building `files/s3` and `files/wire` settled these; each is additive (neozp
+D19) and epistemer can overturn it:
+
+- **`files/wire` is a module of its own** (`github.com/epistemer/files/wire`,
+  same import path). §1 put it in the root module, but it imports `files/s3`,
+  and the root imports no cloud SDK; a module of its own keeps both. It is
+  tagged `wire/vX.Y.Z` beside `s3/vX.Y.Z`.
+- **`files.Backend`** is a string type in the root with `BackendLocal`
+  (`"local"`) and `BackendS3` (`"s3"`). `wire.NewStore` refuses an unset or
+  unknown backend; there is no fallback. A nil logger means `slog.Default()`.
+  The local store holds its directory open, so the result is an `io.Closer`
+  when the backend has something to close.
+- **`s3.New` takes options**: `WithHTTPClient`, `WithLogger` and
+  `WithMaxUploads(n)` (default 4).
+- **Credentials:** both keys set means those keys; neither set means the
+  SDK's default chain (environment, shared files, an instance role), so a
+  deployment on a cloud with roles needs no keys in config; one set and not
+  the other is an error at startup.
+- **The multipart upload is written in `files/s3`**, not taken from the
+  SDK's upload manager, which AWS has deprecated (ADR 0001 named it). A file
+  that fits in one 5 MiB part is one `PutObject`; a larger one is a
+  multipart upload sent part after part, so each upload holds one 5 MiB
+  buffer and `WithMaxUploads` bounds the memory (20 MiB by default). A
+  failed or cancelled upload is aborted, within 30 seconds even when the
+  context is done; if the abort itself fails it is logged, and the guide asks
+  for a bucket lifecycle rule that removes unfinished uploads. When the call
+  that commits the object fails, the object may have been stored anyway, so
+  `Put` deletes the key before it returns the error. A part buffer holds one
+  byte past the part, so a file of exactly 5 MiB is one `PutObject`. S3 takes
+  at most 10,000 parts, so a file above about 48.8 GiB is refused with
+  `ErrBackend`; `max_size` should stay below that.
+- **The upload bound is per `Store`**, not package-wide as ADR 0001 sketched,
+  and an upload holds its place while it reads the caller's stream, so slow
+  uploaders can make others wait; the guide says so.
+- **A whole read sends no `Range`**, since S3 refuses `bytes=0-` on an empty
+  object; a range starting at or past the end reads as nothing, as a local
+  file does. The conformance suite gained an empty-file case.
+- **The credential needs `s3:ListBucket`** as well as get, put and delete:
+  without it AWS answers a missing key with `403`, which would read as
+  `ErrBackend` rather than `ErrNotFound`, and `List` needs it anyway. The
+  guide says so.
+- **Metadata:** `name` (percent-encoded once), `private` (`true` or
+  `false`) and `sha256` when the `Meta` carries one. `files.Put` streams, so
+  it knows the SHA-256 only after the store has the object and passes none;
+  the index keeps it, and `Rebuild` hashes an object whose metadata has none.
+  An object with no `private` key wasn't written by `Put`: it reports private
+  (A1) and no content type, so `Rebuild` sniffs it.
+- **`List`** skips objects whose names aren't keys, so a bucket can hold other
+  things, and keeps asking, 1,000 names at a time, until it has `limit` keys
+  or the bucket ends, so only the last page is short.
+- **Tests:** the conformance suite and the S3 cases (a 255-byte name, one
+  `GET` per range, multipart, a reader failing mid-stream leaves no object and
+  no unfinished upload, an error that comes with a part's last bytes fails
+  the upload, a lost commit answer leaves nothing, exactly 5 MiB is one
+  request, a bad credential is `ErrBackend` without the secret)
+  run against an in-process fake S3 everywhere, and against versitygw in CI.
+
+### A6. What M5 adds and settles (2026-12-11, additive)
+
+- **`files.s3.bucket` and `files.s3.region` aren't `Required()` in cfgx**,
+  though §7's table says so: cfgx would then demand them of an app whose
+  backend is `local`, since both groups are nested whenever `files/wire` is
+  used. `s3.New` refuses either missing at startup, so "a missing S3 setting
+  is an error at startup" still holds, for the backend actually chosen.
+- **`filesschema`'s getters** are those of §7's table. `FilesIndex() string`
+  is in the table but not in `files.Config`: `files.New` takes an open index,
+  and the app passes the path to `bolt.Open`. `local.dir` completes as a directory.
+- **The skill is `skills/files/SKILL.md`**, as messages' is, and the guide is
+  `docs/guide.md`: the `InUse` rule, the commit-within-`pending_ttl` bound,
+  the S3 notes of A5 and the rules for an app's URL fetcher (§10).
 
