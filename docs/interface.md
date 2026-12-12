@@ -1,11 +1,13 @@
-# files — Developer Interface (v0.1, DRAFT for epistemer's lock)
+# files — Developer Interface (v0.1, locked)
 
-> Status: **draft, not locked.** Drafted on 2026-12-02 from the design brief
+> Status: **locked on 2026-12-11** under neozp D18, which locks it once it
+> covers private files: amendment A1 (§12) does, and §11's eight points take
+> their defaults. Drafted on 2026-12-02 from the design brief
 > ([brief.md](brief.md) §§4–9, with epistemer's answers of the same day: every
-> default of Q1–Q13 taken) and the spikes ([ADRs 0001–0004](adr/)). epistemer
-> locks it (roadmap M0.4); until then every name is a proposal. After the lock a
-> change needs an amendment, recorded in §12. §11 lists points the brief leaves
-> open; each has a default that an unanswered one takes.
+> default of Q1–Q13 taken) and the spikes ([ADRs 0001–0004](adr/)). A change
+> now needs an amendment, recorded in §12; under neozp D19 an additive one is
+> the package's call and epistemer can overturn it, and a breaking one is
+> epistemer's.
 >
 > The section numbers follow the brief's where they can.
 
@@ -13,11 +15,11 @@
 
 | Module | Package | What | Depends on |
 |---|---|---|---|
-| `github.com/epistemer/files` | `files` | `Files`, `File`, `Put`, `PutHeader`, `Open`, `Stat`, `Claim`, `Release`, the sweeper (`Run`, `Reconcile`, `Rebuild`), `Serve`, the `Store` interface, errors (§4–§6, §9) | `bbolt`, `errors`, `i18n`, `mimetype`, `golang.org/x/text` (NFC) |
+| `github.com/epistemer/files` | `files` | `Files`, `File`, `Put`, `PutHeader`, `Open`, `Stat`, `Claim`, `Release`, the sweeper (`Run`, `Reconcile`, `Rebuild`), `Serve`, private files and their links (`Private`, `Link`, `ServeLink`, §6.1), the `Store` interface, errors (§4–§6, §9) | `bbolt`, `cfgx` (its `Secret` type only, as auth's root), `errors`, `i18n`, `mimetype`, `golang.org/x/text` (NFC) |
 | | `files/local` | the local directory `Store` over `os.OpenRoot` (§5.1) | |
-| | `files/wire` | builds the `Store` from `files.backend` (§7) | `files/local`, `files/s3` |
 | | `files/filestest` | in-memory `Store` and index, test clock, `Assert*`, the `Store` conformance suite (§8) | |
 | `github.com/epistemer/files/s3` | `s3` | the S3-compatible `Store` over the AWS SDK for Go v2 (ADR 0001) | `files`, `aws-sdk-go-v2` |
+| `github.com/epistemer/files/wire` | `wire` | builds the `Store` from `files.backend` (§7); a module of its own (A5) | `files`, `files/local`, `files/s3` |
 | `github.com/epistemer/files/filesschema` | `filesschema` | the cfgx fragments for `files`, `files.local`, `files.s3` (§7) | `files`, `cfgx/dsl` |
 
 The root imports no cloud SDK and no `cfgx/dsl`. `files/fetch` (a guarded URL
@@ -33,7 +35,7 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
    moves `Pending` to `Releasing` by a compare-and-swap on `(state, state_at)`,
    waits `release_grace`, and asks `InUse` again before it deletes the blob.
    The guarantee holds within one stated bound: the record commits within
-   `pending_ttl` of `Put` (ADR 0002).
+   `pending_ttl` of `Put` returning (ADR 0002, A3).
 3. **`Release` never deletes a file another record holds.** It asks `InUse`
    first; a key still held goes back to `Kept`.
 4. **A key is never a path.** Every `Store` calls `ValidKey` first
@@ -41,7 +43,8 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
 5. **The content type is sniffed from the bytes, never from the file name.** The
    client's claim is ignored. `Accept("image/*")` never matches SVG.
 6. **Integrity.** `Put` computes a SHA-256 over the stream and keeps it in the
-   record and the object's metadata; it is the strong `ETag`.
+   record; it is the strong `ETag`. The object's metadata holds it only when
+   the store is given it (A5).
 7. **Bounded growth.** `max_size` is read from the stream, not the header;
    `max_pending_files` and `max_pending_bytes` bound pending records
    (`ErrTooManyPending`); `pending_ttl` is 15 minutes.
@@ -54,6 +57,17 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
     (`log/slog`) name a key and a backend; an error never carries a secret.
 11. **Records are protobuf in bbolt.** The index holds metadata only, never
     contents (messages' ADR 0003 explains why a bbolt delete is logical).
+12. **A private file is served only through a link (A1).** `Serve` answers
+    `ErrNotFound` for a private file, whatever the route; `Open` and `Stat`
+    still give the app its bytes. A file is private when put with `Private()`,
+    or with no `Public()` in a `Files` made `WithPrivateDefault()`; `Rebuild`
+    brings back every file whose store kept no flag as private. A link names
+    one file, one subject (who opens it) and an expiry no later than
+    `link_ttl` from when it was made; it is signed with the link secret, so it
+    can't be guessed or changed, and `ServeLink` refuses a forged, expired or
+    other subject's link the same way it refuses a missing file. Rotating the
+    secret (the previous one still checks) ends no link early; dropping the
+    previous one ends them all.
 
 ## 3. Decisions
 
@@ -74,6 +88,7 @@ type File struct {
 	Size        int64
 	SHA256      string    // hex, over the stored bytes
 	Scope       string    // opaque; "" if none (D19)
+	Private     bool      // A1: served only by ServeLink
 	Created     time.Time
 }
 
@@ -93,6 +108,7 @@ func WithoutInUse() Option          // an explicit opt out: no sweeping of pendi
 func WithClock(c Clock) Option      // tests
 func WithLogger(l *slog.Logger) Option
 func WithRecorder(r Recorder) Option
+func WithPrivateDefault() Option    // A1: every Put is private unless it says Public()
 
 // InUse reports which of keys any record still holds. It is required (D4).
 type InUse func(ctx context.Context, keys []string) (map[string]bool, error)
@@ -102,6 +118,8 @@ type PutOption func(*putOptions)
 func Accept(types ...string) PutOption // content types; "image/*" matches raster images only; list image/svg+xml by name
 func MaxSize(n int64) PutOption        // down, or up to the hard cap
 func WithScope(s string) PutOption     // D19
+func Private() PutOption               // A1: served only by ServeLink (§6.1); needs the link secret
+func Public() PutOption                // A1: served by Serve, in a Files made WithPrivateDefault
 
 // Put stores r under a new key and leaves it pending: record first, then blob,
 // then the record filled in.
@@ -159,6 +177,7 @@ type Store interface {
 type Meta struct {
 	ContentType, Name, SHA256 string
 	Size                      int64 // -1 if unknown
+	Private                   bool  // A1; a store that keeps no metadata reports true
 }
 
 // Presigner is an optional interface a Store may implement; v0.1's Serve does
@@ -172,10 +191,10 @@ type Presigner interface {
   `ab/cd/abcd…`; `os.OpenRoot`; temp file, `fsync`, rename, `fsync` of the shard
   directories; stale `.tmp-*` older than `pending_ttl` removed at open and by
   `Reconcile`; mode `0640`, directories `0750`.
-- **`files/s3`**: `s3.New(ctx, cfg s3.Config) (*Store, error)`; single
+- **`files/s3`**: `s3.New(ctx, cfg s3.Config, opts ...s3.Option) (*Store, error)` (A5); single
   `PutObject` for small files, multipart above a threshold with part buffers
   bounded by a semaphore; name (percent-encoded), type and SHA-256 in object
-  metadata; one exact ranged `GetObject` per `OpenRange`; request checksums set
+  metadata, and the private flag (A1); one exact ranged `GetObject` per `OpenRange`; request checksums set
   to "when required" (ADR 0001).
 - **`filestest`'s `memory`** for tests.
 
@@ -185,15 +204,16 @@ The index is a bbolt bucket of protobuf records in a file the app opens and
 passes to `New` (D6; its own file by default in `wire`), keyed by file key:
 
 ```
-File: key, name, content type, size, sha256, scope, created, state, state_at
+File: key, name, content type, size, sha256, scope, private, created, state, state_at
 state: Pending | Kept | Releasing
 ```
 
 - `Put` writes the record `Pending` first, then the blob, then fills the
   record in. `Claim` sets `Kept` (`ErrReleased` on a `Releasing` key).
 - `Release` asks `InUse` first; a held key goes back to `Kept`; otherwise it
-  sets `Releasing` and deletes at once if the store is fast; a failed delete
-  stays `Releasing` and the sweeper retries with backoff.
+  sets `Releasing`, and the sweeper deletes it after `release_grace`, asking
+  `InUse` again first (A3); a failed delete stays `Releasing` and the sweeper
+  retries a grace later.
 - `(*Files).Run(ctx) error` is the sweeper's loop (D16): `Pending` files older
   than `pending_ttl` are checked with `InUse`; a held one becomes `Kept` with a
   warning; an unheld one goes `Pending` to `Releasing` by compare-and-swap, and
@@ -208,7 +228,9 @@ state: Pending | Kept | Releasing
 - `(*Files).Rebuild(ctx) error` (a command): when the index file is lost,
   lists the store, reads each object's `Stat` and asks `InUse`; held keys
   return as `Kept`. For `local` the blobs carry no metadata, so only keys and
-  sizes come back: the index file is what an app backs up.
+  sizes come back: the index file is what an app backs up. A file whose
+  store kept no private flag (every `local` file, and an S3 object without
+  the metadata) comes back private (A1): an app puts its public images again.
 - `(*Files).Compact(ctx)` reclaims the index file, as messages' does.
 - When jobs exists the app may run the sweeper as a task of an `Every` job
   instead of `Run`; the package imports nothing of it (neozp D15).
@@ -245,8 +267,111 @@ store; a single `Range` goes to `Store.OpenRange` with exactly that range. A
 route passing `Inline("application/pdf")` gets `Content-Security-Policy:
 default-src 'none'; object-src 'self'`, `Cross-Origin-Resource-Policy:
 same-origin` and `X-Permitted-Cross-Domain-Policies: none`. A key that isn't one
-or isn't stored, or is `Releasing`, is `ErrNotFound`. `Serve` authorises nobody:
-the route does (handlers' `authguard`).
+or isn't stored, or is `Releasing`, or is private (A1), is `ErrNotFound`.
+`Serve` authorises nobody: the route does (handlers' `authguard`).
+
+### 6.1 Private files and their links (A1)
+
+A private file is stored with `Put(..., Private())`, or with no `Public()` in
+a `Files` made `WithPrivateDefault()`, which is what an app holding private
+files uses: forgetting an option then hides a file rather than showing it.
+Nothing serves a private file but a link: the app decides who may open it,
+records the opening, and makes a link for that person; the link's route
+serves it.
+
+```go
+// Link makes a link to the file at key for subject, the one who will open it
+// (the app's own name for them, such as "staff:12"; not empty). It is signed
+// with the link secret and expires after link_ttl, or sooner with ValidFor.
+// The file need not be private. It reads the index only, so an app may call
+// it inside its own transaction.
+func (f *Files) Link(ctx context.Context, key, subject string, opts ...LinkOption) (Link, error)
+
+type Link struct {
+	Token   string    // unpadded base64url, 87 characters; the app puts it in its route's path
+	ID      string    // 16 hex digits, random per link; the app may write it in its record of the opening
+	Expires time.Time
+}
+
+type LinkOption func(*linkOptions)
+func ValidFor(d time.Duration) LinkOption // shorter than link_ttl; a longer one is cut to it; d <= 0 means link_ttl
+func LinkScope(s string) LinkOption       // = RequireScope for Link
+
+// ServeLink answers r with the file the token names, if the token is a valid,
+// unexpired link for subject (the one the request's session names).
+func (f *Files) ServeLink(w http.ResponseWriter, r *http.Request, token, subject string, opts ...ServeOption) error
+```
+
+- **The token** is unpadded base64url of 33 bytes of payload and a 32-byte
+  MAC: a version byte (1), the key (16 bytes, the hex key decoded), the
+  link's ID (8 bytes) and the expiry (8 bytes, big-endian Unix seconds). The
+  MAC is HMAC-SHA256 under the link secret over `"files.link.v1" ‖ payload ‖
+  len(subject) (4 bytes, big-endian) ‖ subject`. The subject is not in the
+  token at all: `ServeLink` knows it from the session and a token for anyone
+  else fails its MAC. Decoding is strict (any other length or alphabet is
+  `ErrLink`); the MAC is compared in constant time, first under the secret,
+  then under the previous one; the expiry is checked after the MAC, and the
+  index is read only after both, so a forged token costs no read.
+- **Errors.** `Link`: `ErrNotFound` for a missing or `Releasing` key,
+  `ErrScope` on a `LinkScope` mismatch, `ErrLinkSecret` when the secret is
+  unset or too short, `ErrBadSubject` for an empty subject. `ServeLink`:
+  `ErrLinkSecret` as for `Link`; `ErrBackend` when the store fails; and
+  `ErrLink` for everything else (an empty subject, a malformed, forged,
+  expired or other subject's token, a file gone, `Releasing` or outside
+  `ServeScope`), which answers as not found and doesn't say which.
+- **Headers.** `ServeLink` sends what `Serve` sends (the same `Inline` list,
+  `ETag`, ranges and `HEAD`), but `Cache-Control: private, no-store` and
+  `Referrer-Policy: no-referrer`, since the address carries the token; a
+  `CacheControl` option is ignored by `ServeLink`. The link keeps working for
+  each range request a viewer makes until it expires; a viewer left open
+  past `link_ttl` (a long video) has to ask the app again.
+- **Revocation.** A link can't be withdrawn one at a time; it lives at most
+  `link_ttl`, an hour at most. Dropping both secrets ends every link.
+- **The record of an opening is the app's**, written in its own transaction
+  when it decides to make the link: files' index is bbolt and can't join that
+  transaction (neozp D3), and the decision to let someone in is the app's. A
+  link is short and bound to one subject, so the record of the grant is the
+  record of the opening. The app makes the link inside that transaction, so
+  a failed `Link` rolls the record back, and may write `Link.ID` in it.
+- **The token in an address.** The route that redirects to a link sends
+  `Cache-Control: no-store` with its `303`, and the app's access log writes
+  the link route's path without the token. files' own logs never carry one.
+- **Public images** are files put with `Public()` (or put in a `Files`
+  without `WithPrivateDefault`), served by the ordinary `Serve` route. A
+  private file is never served by `Serve`, so a route that is handed a
+  private key still shows nothing private.
+
+An app's two routes read (ZaynPay's ticket attachment):
+
+```go
+// GET /tickets/{id}/files/{key}: the app's rules, then a link
+func (h *Tickets) Attachment(w http.ResponseWriter, r *http.Request) error {
+	actor := session.Actor(r)
+	id, key := ticketID(r), r.PathValue("key")
+	var l files.Link
+	err := h.db.InTx(r.Context(), func(tx port.Tx) error {
+		// checks the role and that key is an attachment of ticket id, and
+		// audits the opening
+		if err := h.support.OpenAttachment(r.Context(), tx, actor, id, key); err != nil {
+			return err
+		}
+		var err error
+		l, err = h.files.Link(r.Context(), key, subject(actor)) // "staff:12", "merchant:40"
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, "/files/l/"+l.Token, http.StatusSeeOther)
+	return nil
+}
+
+// GET /files/l/{token}, //h:auth session
+func (h *Files) Open(w http.ResponseWriter, r *http.Request) error {
+	return h.files.ServeLink(w, r, r.PathValue("token"), subject(session.Actor(r)))
+}
+```
 
 ## 7. Configuration, `files/filesschema`, `files/wire`
 
@@ -259,6 +384,9 @@ type Config interface {
 	FilesReleaseGrace() time.Duration
 	FilesMaxPendingFiles() int
 	FilesMaxPendingBytes() int64
+	FilesLinkTTL() time.Duration          // A1
+	FilesLinkSecret() cfgx.Secret         // A1; at least 32 bytes
+	FilesLinkSecretPrevious() cfgx.Secret // A1; at least 32 bytes when set; checks old links during a rotation
 }
 
 // package local
@@ -292,6 +420,9 @@ func NewStore(ctx context.Context, cfg StoreConfig, logger *slog.Logger) (files.
 | | `max_pending_files` | `Int`, `Min(1)` | `1000` | `FilesMaxPendingFiles()` |
 | | `max_pending_bytes` | `Bytes`, `Min(1MiB)` | `1 GiB` | `FilesMaxPendingBytes()` |
 | | `index` | `Path` | `files-index.db` | `FilesIndex() string` |
+| | `link_ttl` | `Duration`, `Min(10s)`, `Max(1h)` | `5m` | `FilesLinkTTL()` (A1) |
+| | `link_secret` | `Secret` | unset | `FilesLinkSecret()` (A1) |
+| | `link_secret_previous` | `Secret` | unset | `FilesLinkSecretPrevious()` (A1) |
 | `files.local` | `dir` | `Path` | `files` | `FilesLocalDir()` |
 | `files.s3` | `endpoint`, `bucket`, `region` | `String`; `bucket` and `region` `Required()` | | `FilesS3…()` |
 | | `access_key`, `secret_key` | `Secret` | unset | `FilesS3AccessKey()`, `…SecretKey()` |
@@ -299,7 +430,16 @@ func NewStore(ctx context.Context, cfg StoreConfig, logger *slog.Logger) (files.
 
 `filesschema` is a nested module; its groups are pinned with `GoName`. A
 missing S3 setting is an error at startup; a bad credential fails at first use
-with an error that names no key.
+with an error that names no key. The getters are read at each call, so a
+changed `link_secret` or `link_ttl` takes effect without a restart. The link
+secret is unset by default: an app with no private files needs none, and a
+private `Put`, `Link` and `ServeLink` answer `ErrLinkSecret` until it is set,
+so a private file isn't stored while nothing could open it. Each secret is
+checked at every read, not only at `New`: one set shorter than 32 bytes is
+refused as if unset (and logged, without its value), so a bad reload fails
+closed. Unsetting the secret later leaves private files stored and unservable
+until it is set again. The two getters are read one after the other, so a
+link checked during a rotation may fail once.
 
 ## 8. `files/filestest`
 
@@ -358,6 +498,9 @@ commit failure then `AssertSettled`; the serving header tests with `<script>`,
 | `ErrNoInUse` | `errors.files.no_in_use` | `files needs InUse or WithoutInUse` | `Internal` | `New` with a nil `InUse` and no opt-out |
 | `ErrAlreadyRunning` | `errors.files.already_running` | `file sweeper is already running` | `Conflict` | `Run` twice |
 | `ErrBackend` | `errors.files.backend` | `file storage is unavailable` | `Unavailable` | a store failure (wraps the cause; no credential) |
+| `ErrLink` | `errors.files.link` | `file link is not valid or has expired` | `NotFound` | `ServeLink`: every refusal but the two above and `ErrBackend` (§6.1, A1) |
+| `ErrLinkSecret` | `errors.files.link_secret` | `files needs a link secret of at least 32 bytes for private files` | `Internal` | a private `Put`, `Link` or `ServeLink` with the secret unset or short (A1) |
+| `ErrBadSubject` | `errors.files.bad_subject` | `file link needs a subject` | `Invalid` | `Link` with an empty subject (A1) |
 
 ## 10. Out of v0.1
 
@@ -365,7 +508,8 @@ Thumbnails and image processing; fetching a file from a URL (`files/fetch`, a
 guarded dialer, per-hop redirect checks and byte caps: §10 of the brief writes
 the rules an app's fetcher follows, and ADR 0003 has the working code);
 direct-to-S3 and presigned uploads, resumable uploads; presigned downloads (an
-optional `Presigner` is reserved); versions, per-user quotas, storage
+optional `Presigner` is reserved; a private file is never presigned, since a
+presigned address is the bucket's and can't be bound to a subject); versions, per-user quotas, storage
 accounting; virus scanning and encryption at rest; copying, prefix listing,
 `DeletePrefix`; more than one process (neozp D3).
 
@@ -394,4 +538,219 @@ Each has a default; an unanswered one takes it.
 
 ## 12. Amendments
 
-(none yet)
+### A1. Private files (2026-12-11, neozp D18)
+
+ZaynPay keeps identity photos, receipts, proofs and ticket attachments
+(its FN-10): each may be opened only by its uploader and by roles the app
+names, through an address that can't be guessed and expires, and each
+opening by staff is recorded. Before A1 `Serve` checked no one and signed
+downloads were only reserved. A1 adds, without changing anything already
+drafted: `File.Private`, `WithPrivateDefault`, `Private()` and `Public()`
+(§4), `Meta.Private` and how `Rebuild` treats a missing flag (§5), the method
+and type `Link`, `LinkOption`, `ValidFor`, `LinkScope` and `ServeLink`
+(§6.1), guarantee 12 (§2), the `private` field of the index record (§5.2),
+three settings (§7) and three errors (§9). The root now imports cfgx for its
+`Secret` type, as auth's does.
+
+Decided by Claude under neozp D19 (additive), each overturnable by epistemer:
+
+1. **Links go through the app, not the bucket.** A presigned S3 address
+   can't be bound to a subject and skips the headers; Q7's reserved
+   `Presigner` stays for public files.
+2. **A link is bound to a subject, which is required and not in the token.**
+   A link copied into a chat or a log opens nothing for anyone else, and the
+   address shows no name or role.
+3. **The record of an opening is the app's** (§6.1): ZaynPay's
+   `merchant.Photos` and `support.OpenAttachment` already write it in the
+   business transaction, which files' bbolt index can't join. No hook in
+   files; the app makes the link inside that transaction.
+4. **A link stays good until it expires,** for every range request, rather
+   than once: a PDF or video viewer asks many times. `link_ttl` is 5
+   minutes, at most an hour, since a link can't be withdrawn early.
+5. **Private fails closed.** `Serve` refuses a private file outright rather
+   than leaving it to routes; `WithPrivateDefault` makes a forgotten option
+   hide a file; `Rebuild` brings back a file with no flag as private; a short
+   secret is refused at every read.
+6. **One error for every bad link** (`ErrLink`, answering as not found), so a
+   probe learns nothing about which part failed.
+
+A review by a second Claude session (same model family; the other family's
+CLI isn't reachable from where A1 was written) found twelve points before
+it landed; all twelve are handled above (the flag through `Rebuild`, the
+link made inside the app's transaction, `WithPrivateDefault`, the subject
+kept out of the token, secrets checked at every read, the token's layout,
+each error case, the token in logs and redirects, a one-hour cap, the word
+"served", `File.Private`, and public images without scopes).
+
+### A2. What M1 adds beside the drafted names (2026-12-11, additive)
+
+Building M1 needed a few exported names the draft didn't list; each is
+additive (neozp D19) and epistemer can overturn it:
+
+- `files.KeyLen` (32) and `files.MaxNameLen` (255), the two limits §4 states.
+- `files.Clock`, the interface `WithClock` takes: `Now() time.Time`.
+- `local.(*Store).Close`, which releases the directory, and
+  `local.(*Store).RemoveTemp(before time.Time) (int, error)`, which removes
+  the temp files a crashed `Put` left. `local.New` calls it for files older
+  than 15 minutes (the default `pending_ttl`); `Reconcile` will call it with
+  the app's.
+- `filestest.NewMemory()`, the in-memory `Store`, and `filestest.NewClock(t)`,
+  so an app's own tests and the conformance suite can use them before M2
+  brings `filestest.New`.
+- A file name loses carriage returns and line feeds outright (they are
+  control characters), rather than turning into spaces.
+
+### A3. What M2 adds beside the drafted names (2026-12-11, additive)
+
+Building M2 needed these; each is additive (neozp D19) and epistemer can
+overturn it:
+
+- `(*Files).Sweep(ctx) error`, one pass of the sweeper. `Run` calls it on its
+  interval; an app that runs the sweeper as a jobs task (neozp D15) calls it
+  from there, and tests call it directly.
+- `(*Files).Each(ctx, func(Entry) error) error` and `Entry{Key, State,
+  StateAt, File}`, a read of every record in key order, for an activity page,
+  an export and the tests' assertions.
+- `State.String()`.
+- `Compact` takes the destination, as messages' does: `(*Files).Compact(ctx,
+  dst *bolt.DB) error`. The app opens an empty file as `dst`, closes both
+  afterwards, moves `dst` over the old file and calls `New` again. The draft
+  wrote `Compact(ctx)` and said "as messages' does"; messages' needs the
+  destination, so this follows it.
+- In `filestest`: `Config` (a plain struct that meets `files.Config`) and
+  `DefaultConfig()`, whose `LinkSecret` is set; `NewWith(t, cfg, opts...)`
+  beside `New(t, opts...)`; and `ClockOf`, `StoreOf`, `SetInUse` and
+  `Held(keys...)`, which reach the clock, store and `InUse` behind a `Files`
+  that `New` made. `Held()` with no keys holds nothing.
+- Times in a `File` are UTC with no monotonic reading, so a `File` that `Put`
+  returns equals the one `Stat` reads back.
+
+A review of M2 found three ways a file could be lost; closing them changed
+what the draft said in three places, each toward keeping files:
+
+- `Release` no longer deletes at once. Between its `InUse` question and the
+  delete, another record could commit and `Claim` the key, and the file
+  would go anyway. It now only marks the file `Releasing`; the sweeper
+  deletes it after `release_grace` with a second question, as it does for
+  pending files, so guarantee 3 holds within the same bound as guarantee 2.
+- Deleting a blob and taking its key back to `Kept` exclude each other
+  (a lock per key), so a rescue never keeps a record whose blob is going.
+- The `pending_ttl` bound runs from when `Put` returns, not from when the
+  upload started: filling the record in refreshes its `state_at`. An upload
+  that outlasts `pending_ttl` loses its record to the sweeper and `Put`
+  deletes the blob and fails, rather than leaving a blob with no record.
+- `max_pending_bytes` counts an upload in progress at its limit (`max_size`
+  or a lower `MaxSize`) until it is filled in, so concurrent uploads can't
+  pass the cap together.
+- `Rebuild` under `WithoutInUse` brings files back `Kept`, since nothing
+  would sweep a pending one.
+
+### A4. What M3 adds and settles (2026-12-11, additive)
+
+Building `Serve`, `Link` and `ServeLink` settled these; each is additive
+(neozp D19) and epistemer can overturn it:
+
+- `Inline(types...)` replaces the default list rather than adding to it, as
+  ADR 0003's spike did, so a route says exactly what it shows inline.
+  `files.DefaultInline()` returns a copy of the default list, so a route that
+  wants images and PDF writes `Inline(append(files.DefaultInline(),
+  "application/pdf")...)`. The default list is PNG, JPEG, GIF, WebP and AVIF;
+  MP3, Ogg, MP4, FLAC and WAV audio; MP4, WebM and Ogg video.
+- `Inline` matches by media type, so `Inline("text/plain")` lists the sniffed
+  `text/plain; charset=utf-8`.
+- `?download` with any value, or none, sends an attachment.
+- `Serve` checks that a file is private before it checks the scope, so a
+  route in another scope gets `ErrNotFound` for a private file, never
+  `ErrScope`.
+- A `Range` with more than one range, or another unit, is answered whole
+  (`200`), as RFC 9110 allows; one range past the end is `416` with
+  `Content-Range: bytes */size`. Positions are digits only (a sign is
+  `416`), and one too large to hold runs to the end of the file. `If-Range` is honoured with a strong
+  comparison. `Last-Modified` is the time the file was put.
+- `Content-Disposition` always carries an ASCII `filename` (other characters,
+  `"`, `\` and `%` become `_`), and `filename*=UTF-8''…` too when the name
+  isn't plain ASCII.
+- `Link.Expires` is in whole seconds, as the token carries it, rounded up so
+  a link never expires before its ttl; `link_ttl`
+  over an hour is cut to an hour and zero or less means 5 minutes, beside the
+  config's own bounds.
+- When the store has lost a file the index still lists, `Serve` returns
+  `ErrNotFound`, `ServeLink` returns `ErrLink`, both log it, and neither has
+  written a header the route's error page would inherit.
+- The Chromium checks live in `internal/chrometest`, a module of their own so
+  chromedp never becomes a dependency of files. CI runs them on Linux with
+  Chrome installed; elsewhere they skip.
+
+### A5. What M4 adds and settles (2026-12-11, additive)
+
+Building `files/s3` and `files/wire` settled these; each is additive (neozp
+D19) and epistemer can overturn it:
+
+- **`files/wire` is a module of its own** (`github.com/epistemer/files/wire`,
+  same import path). §1 put it in the root module, but it imports `files/s3`,
+  and the root imports no cloud SDK; a module of its own keeps both. It is
+  tagged `wire/vX.Y.Z` beside `s3/vX.Y.Z`.
+- **`files.Backend`** is a string type in the root with `BackendLocal`
+  (`"local"`) and `BackendS3` (`"s3"`). `wire.NewStore` refuses an unset or
+  unknown backend; there is no fallback. A nil logger means `slog.Default()`.
+  The local store holds its directory open, so the result is an `io.Closer`
+  when the backend has something to close.
+- **`s3.New` takes options**: `WithHTTPClient`, `WithLogger` and
+  `WithMaxUploads(n)` (default 4).
+- **Credentials:** both keys set means those keys; neither set means the
+  SDK's default chain (environment, shared files, an instance role), so a
+  deployment on a cloud with roles needs no keys in config; one set and not
+  the other is an error at startup.
+- **The multipart upload is written in `files/s3`**, not taken from the
+  SDK's upload manager, which AWS has deprecated (ADR 0001 named it). A file
+  that fits in one 5 MiB part is one `PutObject`; a larger one is a
+  multipart upload sent part after part, so each upload holds one 5 MiB
+  buffer and `WithMaxUploads` bounds the memory (20 MiB by default). A
+  failed or cancelled upload is aborted, within 30 seconds even when the
+  context is done; if the abort itself fails it is logged, and the guide asks
+  for a bucket lifecycle rule that removes unfinished uploads. When the call
+  that commits the object fails, the object may have been stored anyway, so
+  `Put` deletes the key before it returns the error. A part buffer holds one
+  byte past the part, so a file of exactly 5 MiB is one `PutObject`. S3 takes
+  at most 10,000 parts, so a file above about 48.8 GiB is refused with
+  `ErrBackend`; `max_size` should stay below that.
+- **The upload bound is per `Store`**, not package-wide as ADR 0001 sketched,
+  and an upload holds its place while it reads the caller's stream, so slow
+  uploaders can make others wait; the guide says so.
+- **A whole read sends no `Range`**, since S3 refuses `bytes=0-` on an empty
+  object; a range starting at or past the end reads as nothing, as a local
+  file does. The conformance suite gained an empty-file case.
+- **The credential needs `s3:ListBucket`** as well as get, put and delete:
+  without it AWS answers a missing key with `403`, which would read as
+  `ErrBackend` rather than `ErrNotFound`, and `List` needs it anyway. The
+  guide says so.
+- **Metadata:** `name` (percent-encoded once), `private` (`true` or
+  `false`) and `sha256` when the `Meta` carries one. `files.Put` streams, so
+  it knows the SHA-256 only after the store has the object and passes none;
+  the index keeps it, and `Rebuild` hashes an object whose metadata has none.
+  An object with no `private` key wasn't written by `Put`: it reports private
+  (A1) and no content type, so `Rebuild` sniffs it.
+- **`List`** skips objects whose names aren't keys, so a bucket can hold other
+  things, and keeps asking, 1,000 names at a time, until it has `limit` keys
+  or the bucket ends, so only the last page is short.
+- **Tests:** the conformance suite and the S3 cases (a 255-byte name, one
+  `GET` per range, multipart, a reader failing mid-stream leaves no object and
+  no unfinished upload, an error that comes with a part's last bytes fails
+  the upload, a lost commit answer leaves nothing, exactly 5 MiB is one
+  request, a bad credential is `ErrBackend` without the secret)
+  run against an in-process fake S3 everywhere, and against versitygw in CI.
+
+### A6. What M5 adds and settles (2026-12-11, additive)
+
+- **`files.s3.bucket` and `files.s3.region` aren't `Required()` in cfgx**,
+  though §7's table says so: cfgx would then demand them of an app whose
+  backend is `local`, since both groups are nested whenever `files/wire` is
+  used. `s3.New` refuses either missing at startup, so "a missing S3 setting
+  is an error at startup" still holds, for the backend actually chosen.
+- **`filesschema`'s getters** are those of §7's table. `FilesIndex() string`
+  is in the table but not in `files.Config`: `files.New` takes an open index,
+  and the app passes the path to `bolt.Open`. `local.dir` completes as a directory.
+- **The skill is `skills/files/SKILL.md`**, as messages' is, and the guide is
+  `docs/guide.md`: the `InUse` rule, the commit-within-`pending_ttl` bound,
+  the S3 notes of A5 and the rules for an app's URL fetcher (§10).
+
