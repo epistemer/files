@@ -5,7 +5,7 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [v0.1.0] - 2026-12-12
 
 The first release, v0.1.0, with `s3/v0.1.0`, `wire/v0.1.0` and
 `filesschema/v0.1.0`. The contract is `docs/interface.md`, locked on

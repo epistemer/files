@@ -2,8 +2,6 @@ module github.com/epistemer/files/s3
 
 go 1.26.0
 
-replace github.com/epistemer/files => ../
-
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.25
@@ -11,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/aws/smithy-go v1.28.12
 	github.com/epistemer/cfgx v0.5.0
-	github.com/epistemer/files v0.0.0-00010101000000-000000000000
+	github.com/epistemer/files v0.1.0
 	github.com/johannesboyne/gofakes3 v1.4.0
 )
 

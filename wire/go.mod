@@ -2,14 +2,11 @@ module github.com/epistemer/files/wire
 
 go 1.26.0
 
-replace (
-	github.com/epistemer/files => ../
-	github.com/epistemer/files/s3 => ../s3
-)
+replace github.com/epistemer/files/s3 => ../s3
 
 require (
 	github.com/epistemer/cfgx v0.5.0
-	github.com/epistemer/files v0.0.0-00010101000000-000000000000
+	github.com/epistemer/files v0.1.0
 	github.com/epistemer/files/s3 v0.0.0-00010101000000-000000000000
 )
 
