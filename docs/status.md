@@ -172,3 +172,48 @@
   `ValidFor` that expired at once, and `Inline` missing types with a
   charset. All fixed, with tests.
 - **Next:** M4, `files/s3` and `files/wire`.
+
+## 2026-12-11: M4, the S3 store and files/wire
+
+- **Landed:** `files/s3`, a module of its own over the AWS SDK for Go v2:
+  one `PutObject` for a file that fits in a 5 MiB part, otherwise a multipart
+  upload sent part after part and aborted if anything fails; the name, the
+  private flag and the type in the object's metadata; one exact ranged `GET`
+  per `OpenRange`; checksums only when required (ADR 0001). `files/wire`
+  builds the store from `files.backend`, with no fallback.
+- **Tested:** the conformance suite plus the S3 cases (a 255-byte Arabic name
+  with quotes and `%`, one `GET` per range, an 11 MiB multipart round trip, a
+  reader failing mid-stream leaving no object and no unfinished upload, a bad
+  credential failing at first use without the secret in the error, a shared
+  bucket's other objects skipped by `List`) against an in-process fake S3;
+  CI runs the same tests against versitygw v1.12.0.
+- **Decided for you (Claude), additive, overturnable:** amendment A5
+  (interface.md §12): `files/wire` became a module of its own, since §1 had it
+  in the root while it imports the SDK; the upload is written here because the
+  SDK's upload manager is deprecated; with no keys set the SDK's default
+  credential chain is used.
+- **Reviewed** by a second Claude session: it found that an empty object
+  couldn't be read whole (which would stop `Rebuild`), that a commit whose
+  answer was lost could leave an object behind, that an error arriving with
+  a part's last bytes was dropped, that exactly 5 MiB took three requests,
+  and that CI hid versitygw's log on failure. All fixed, with tests; the
+  rest went into A5 and the guide's list.
+- **Next:** M5, `filesschema`, the `files` skill, the guide and the
+  CHANGELOG.
+
+## 2026-12-11: M5, filesschema, the guide, the skill and the CHANGELOG
+
+- **Landed:** `files/filesschema`, a module of its own, whose group a toy
+  app's generated settings check against `files.Config`, `local.Config` and
+  the S3 and wire getters, with §7's defaults and ranges; `docs/guide.md`
+  (wiring, the `InUse` rule, the commit bound, private links, S3, tests, the
+  fetcher rules); `skills/files/SKILL.md`; `CHANGELOG.md`; the README.
+- **Decided for you (Claude), additive, overturnable:** amendment A6: the S3
+  bucket and region are checked by `s3.New` rather than marked required in
+  cfgx, so an app on local disk needn't set them.
+- **Not done:** the roadmap asks for a cross-model review of the code;
+  Gemini's CLI is out of quota until about 2026-12-13 and isn't reachable from
+  the cloud, so it waits for the reminder of 2026-12-14. Each milestone had a
+  same-family review.
+- **Next:** M6 (ui's `StoredOf`, Confab's move) and the tags.
+

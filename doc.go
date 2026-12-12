@@ -5,8 +5,6 @@
 // it commits, and deleted by Release or by the sweeper once no record holds
 // it. A key is 32 hex digits, never a path. The design is docs/interface.md
 // (locked 2026-12-11).
-//
-// This is milestone M1: the model, the Store interface, the local store and
-// filestest's memory store and conformance suite. Files, the index and
-// serving come with M2 and M3.
+// Private files are served only through signed links (Link, ServeLink).
+// docs/guide.md has task-oriented examples.
 package files
