@@ -739,3 +739,18 @@ D19) and epistemer can overturn it:
   the upload, a lost commit answer leaves nothing, exactly 5 MiB is one
   request, a bad credential is `ErrBackend` without the secret)
   run against an in-process fake S3 everywhere, and against versitygw in CI.
+
+### A6. What M5 adds and settles (2026-12-11, additive)
+
+- **`files.s3.bucket` and `files.s3.region` aren't `Required()` in cfgx**,
+  though §7's table says so: cfgx would then demand them of an app whose
+  backend is `local`, since both groups are nested whenever `files/wire` is
+  used. `s3.New` refuses either missing at startup, so "a missing S3 setting
+  is an error at startup" still holds, for the backend actually chosen.
+- **`filesschema`'s getters** are those of §7's table. `FilesIndex() string`
+  is in the table but not in `files.Config`: `files.New` takes an open index,
+  and the app passes the path to `bolt.Open`. `local.dir` completes as a directory.
+- **The skill is `skills/files/SKILL.md`**, as messages' is, and the guide is
+  `docs/guide.md`: the `InUse` rule, the commit-within-`pending_ttl` bound,
+  the S3 notes of A5 and the rules for an app's URL fetcher (§10).
+

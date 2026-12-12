@@ -1,6 +1,6 @@
 // Package filestest holds what a test of files or of an app that uses it
-// needs: an in-memory Store, a test clock and the Store conformance suite.
-// files.New's in-memory variant and the Assert helpers come with M2.
+// needs: Files over an in-memory Store (New), a test clock, the Assert
+// helpers and the Store conformance suite (TestStore).
 package filestest
 
 import (
