@@ -4,11 +4,9 @@ go 1.26.0
 
 tool github.com/epistemer/cfgx/cmd/cfgx
 
-replace github.com/epistemer/files => ../
-
 require (
 	github.com/epistemer/cfgx v0.5.0
-	github.com/epistemer/files v0.0.0-00010101000000-000000000000
+	github.com/epistemer/files v0.1.0
 	github.com/spf13/cobra v1.10.2
 	go.etcd.io/bbolt v1.5.0
 )
