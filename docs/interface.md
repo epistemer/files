@@ -264,7 +264,8 @@ default-src 'none'; style-src 'unsafe-inline'; sandbox`; the stored content
 type; a strong `ETag` (the SHA-256), `Last-Modified`, `If-None-Match`,
 `If-Modified-Since` and `HEAD` answered from the index without opening the
 store; a single `Range` goes to `Store.OpenRange` with exactly that range. A
-route passing `Inline("application/pdf")` gets `Content-Security-Policy:
+route passing `Inline("application/pdf")` gets, for a PDF it shows inline
+(not with `?download`), `Content-Security-Policy:
 default-src 'none'; object-src 'self'`, `Cross-Origin-Resource-Policy:
 same-origin` and `X-Permitted-Cross-Domain-Policies: none`. A key that isn't one
 or isn't stored, or is `Releasing`, or is private (A1), is `ErrNotFound`.

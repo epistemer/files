@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -70,8 +71,14 @@ func WithHTTPClient(hc *http.Client) Option { return func(o *options) { o.hc = h
 // caller's stream, so slow uploaders can make others wait.
 func WithMaxUploads(n int) Option { return func(o *options) { o.maxUploads = n } }
 
-// WithLogger sets the logger (default slog.Default).
-func WithLogger(l *slog.Logger) Option { return func(o *options) { o.log = l } }
+// WithLogger sets the logger (default slog.Default; nil keeps the default).
+func WithLogger(l *slog.Logger) Option {
+	return func(o *options) {
+		if l != nil {
+			o.log = l
+		}
+	}
+}
 
 const (
 	partSize    = 5 << 20 // the smallest part S3 takes
@@ -251,8 +258,11 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, meta files.Met
 	}
 	if _, err := s.c.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: &s.bucket, Key: &key,
 		UploadId: mu.UploadId, MultipartUpload: &types.CompletedMultipartUpload{Parts: done}}); err != nil {
+		// Abort first: if the complete is still going on, the abort stops
+		// it; deleting first could let it land after the delete.
+		err = s.abort(ctx, key, mu.UploadId, err)
 		s.undo(ctx, key)
-		return s.abort(ctx, key, mu.UploadId, err)
+		return err
 	}
 	return nil
 }
@@ -317,6 +327,10 @@ func (s *Store) OpenRange(ctx context.Context, key string, offset, length int64)
 			return nil, err
 		}
 		return io.NopCloser(strings.NewReader("")), nil
+	}
+	if length > 0 && length-1 > math.MaxInt64-offset {
+		// The range runs past any object there can be: read to the end.
+		length = -1
 	}
 	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
 	if offset > 0 || length > 0 {
@@ -408,14 +422,30 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 // List returns up to limit keys after after, in ascending order. Objects
 // whose names aren't keys are skipped, so a bucket can be shared; a page is
 // empty only when nothing is left.
+// listPage is the most names one ListObjectsV2 call returns; a test lowers
+// it.
+var listPage int32 = 1000
+
+// Keys are KeyLen lower-case hex digits, so every key sorts between
+// firstKey and lastKey, and beforeKeys sorts just before all of them.
+var (
+	firstKey   = strings.Repeat("0", files.KeyLen)
+	lastKey    = strings.Repeat("f", files.KeyLen)
+	beforeKeys = "/" // '/' is the byte before '0'
+)
+
 func (s *Store) List(ctx context.Context, after string, limit int) ([]string, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	var keys []string
 	start := after
+	if start < firstKey {
+		// Names that sort before the smallest key can't be keys.
+		start = beforeKeys
+	}
 	for len(keys) < limit {
-		in := &s3.ListObjectsV2Input{Bucket: &s.bucket, MaxKeys: aws.Int32(1000)}
+		in := &s3.ListObjectsV2Input{Bucket: &s.bucket, MaxKeys: aws.Int32(listPage)}
 		if start != "" {
 			in.StartAfter = aws.String(start)
 		}
@@ -425,6 +455,10 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]string, er
 		}
 		for _, o := range out.Contents {
 			k := aws.ToString(o.Key)
+			if k > lastKey {
+				// The bucket is listed in order: nothing later is a key.
+				return keys, nil
+			}
 			start = k
 			if files.ValidKey(k) {
 				keys = append(keys, k)

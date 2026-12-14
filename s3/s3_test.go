@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -421,5 +422,131 @@ func TestLostCommit(t *testing.T) {
 		if _, err := s.Stat(ctx, k); !errors.Is(err, files.ErrNotFound) {
 			t.Errorf("size %d: Stat after a lost commit: %v", size, err)
 		}
+	}
+}
+
+// A nil logger falls back to the default, so a failed clean-up logs
+// rather than panics.
+func TestNilLogger(t *testing.T) {
+	ctx := context.Background()
+	_, c, _ := fake(t)
+	s, err := New(ctx, c, WithLogger(nil), WithHTTPClient(&http.Client{Transport: lostAnswer{http.DefaultTransport}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.c = failDeletes(s, c)
+	if err := s.Put(ctx, key(), bytes.NewReader(rnd(partSize+1)), files.Meta{}); err == nil {
+		t.Fatal("Put succeeded")
+	}
+}
+
+// failDeletes gives a client whose deletes and aborts fail, so Put has to
+// log.
+func failDeletes(s *Store, c cfg) *s3.Client {
+	return s3.New(s3.Options{
+		Region:       c.region,
+		BaseEndpoint: aws.String(c.endpoint),
+		UsePathStyle: true,
+		Credentials:  s.c.Options().Credentials,
+		HTTPClient:   &http.Client{Transport: noDelete{lostAnswer{http.DefaultTransport}}},
+	})
+}
+
+type noDelete struct{ rt http.RoundTripper }
+
+func (n noDelete) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodDelete {
+		return nil, errors.New("connection reset")
+	}
+	return n.rt.RoundTrip(r)
+}
+
+// After a failed CompleteMultipartUpload, Put aborts the upload before it
+// deletes the key: deleting first leaves the object if the complete was
+// still going on.
+func TestAbortBeforeUndo(t *testing.T) {
+	ctx := context.Background()
+	s, _, cnt := fake(t)
+	cnt.rt = lostAnswer{http.DefaultTransport}
+	if err := s.Put(ctx, key(), bytes.NewReader(rnd(partSize+1)), files.Meta{}); err == nil {
+		t.Fatal("Put succeeded")
+	}
+	seen := cnt.reset()
+	var after []string
+	for i, r := range seen {
+		if strings.HasPrefix(r, "POST ") && strings.Contains(r, "uploadId=") {
+			after = seen[i+1:]
+		}
+	}
+	if len(after) < 2 {
+		t.Fatalf("requests after the complete: %q", after)
+	}
+	if !strings.HasPrefix(after[0], "DELETE ") || !strings.Contains(after[0], "uploadId=") {
+		t.Errorf("first request after the complete is %q, want the abort", after[0])
+	}
+}
+
+// A length that runs past the largest offset reads to the end instead of
+// sending a broken range.
+func TestOpenRangeHugeLength(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := fake(t)
+	k := key()
+	if err := s.Put(ctx, k, strings.NewReader("hello"), files.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := s.OpenRange(ctx, k, 2, math.MaxInt64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(rc)
+	if err != nil || string(b) != "llo" {
+		t.Errorf("read %q, %v", b, err)
+	}
+}
+
+// A cancelled OpenRange returns the context's error, not a store failure.
+func TestCancelledOpenRange(t *testing.T) {
+	s, _, _ := fake(t)
+	k := key()
+	if err := s.Put(context.Background(), k, strings.NewReader("hello"), files.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, r := range [][2]int64{{0, -1}, {1, 2}, {0, 0}} {
+		_, err := s.OpenRange(ctx, k, r[0], r[1])
+		if !errors.Is(err, context.Canceled) || errors.Is(err, files.ErrBackend) {
+			t.Errorf("OpenRange(%d, %d): %v", r[0], r[1], err)
+		}
+	}
+}
+
+// List stops at the first name past the largest key, so a shared bucket's
+// later objects aren't paged through to fill a page.
+func TestListStopsPastKeys(t *testing.T) {
+	old := listPage
+	listPage = 2
+	t.Cleanup(func() { listPage = old })
+	s, c, cnt := fake(t)
+	ctx := context.Background()
+	k := key()
+	if err := s.Put(ctx, k, strings.NewReader("x"), files.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		name := "zz-" + strconv.Itoa(100+i)
+		if _, err := s.c.PutObject(ctx, &s3.PutObjectInput{Bucket: &c.bucket, Key: aws.String(name), Body: strings.NewReader("x")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cnt.reset()
+	got, err := s.List(ctx, "", 10)
+	if err != nil || len(got) != 1 || got[0] != k {
+		t.Fatalf("List: %q, %v", got, err)
+	}
+	if n := len(cnt.reset()); n > 2 {
+		t.Errorf("List sent %d requests, want at most 2", n)
 	}
 }

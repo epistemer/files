@@ -5,6 +5,30 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [v0.1.1] - unreleased
+
+Fixes from the cross-model review of 2026-12-14. `s3/v0.1.0` and
+`filesschema/v0.1.0` weren't tagged yet, so their fixes go out in those
+first tags.
+
+### Fixed
+- `Serve`: `?download` now sends the strict sandbox CSP for a PDF too; the
+  relaxed PDF policy and its two cross-origin headers are only for a PDF
+  shown inline.
+- `files/s3`: `WithLogger(nil)` keeps the default logger instead of panicking
+  when a clean-up fails.
+- `files/s3`: after a failed `CompleteMultipartUpload`, `Put` aborts the upload
+  before it deletes the key, so a complete still going on can't land after
+  the delete.
+- `files/s3`: `OpenRange` with a length that runs past the largest offset
+  reads to the end, instead of sending an overflowed range that S3 ignores.
+- `files/s3`: `List` stops at the first name past the largest key and starts
+  after the names that sort before the smallest, so a shared bucket's other
+  objects aren't paged through to fill a page.
+- `filesschema`: `pending_ttl` and `link_ttl` pin their Go names
+  (`PendingTTL`, `LinkTTL`), so `files.Config`'s getters don't depend on
+  cfgx's built-in initialisms.
+
 ## [v0.1.0] - 2026-12-12
 
 The first release, v0.1.0, with `s3/v0.1.0`, `wire/v0.1.0` and
