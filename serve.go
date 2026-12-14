@@ -124,7 +124,8 @@ func (f *Files) serve(w http.ResponseWriter, r *http.Request, key string, rec re
 	defer body.Close()
 
 	h := w.Header()
-	inline := inlineType(o.inline, rec.ContentType)
+	// ?download saves the file, so it gets the strict policy too.
+	inline := inlineType(o.inline, rec.ContentType) && !r.URL.Query().Has("download")
 	csp := "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 	if inline && mediaType(rec.ContentType) == "application/pdf" {
 		csp = "default-src 'none'; object-src 'self'"
@@ -132,7 +133,7 @@ func (f *Files) serve(w http.ResponseWriter, r *http.Request, key string, rec re
 		h.Set("X-Permitted-Cross-Domain-Policies", "none")
 	}
 	disp := "attachment"
-	if inline && !r.URL.Query().Has("download") {
+	if inline {
 		disp = "inline"
 	}
 	h.Set("Content-Security-Policy", csp)

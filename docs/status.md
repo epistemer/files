@@ -217,3 +217,16 @@
   same-family review.
 - **Next:** M6 (ui's `StoredOf`, Confab's move) and the tags.
 
+
+## 2026-12-14: fixes from the cross-model review
+
+- **Fixed** the minor findings of the 2026-12-14 Gemini review (CHANGELOG
+  v0.1.1): `s3.WithLogger(nil)`, abort before undo after a failed complete,
+  the `OpenRange` overflow, `List` stopping past the key range, the
+  `filesschema` TTL Go names, and the strict CSP on `?download`. Each has a
+  test that failed before the fix, except a cancelled `OpenRange`: it already
+  returns the context's error against gofakes3, and the new test keeps it so.
+- **Not yet reviewed** by a second model.
+- **Open:** `wire/go.mod` still requires `s3` at v0.0.0 through a replace. It
+  needs `s3/v0.1.0` tagged first, then a commit requiring it, then
+  `wire/v0.1.0`.

@@ -85,7 +85,7 @@ func TestServeHeaders(t *testing.T) {
 		{"a.svg", svg, "/", []string{"image/svg+xml"}, "inline", "sandbox"},
 		{"a.pdf", pdfDoc, "/", nil, "attachment", "sandbox"},
 		{"a.pdf", pdfDoc, "/", []string{"application/pdf"}, "inline", "object-src 'self'"},
-		{"a.pdf", pdfDoc, "/?download=1", []string{"application/pdf"}, "attachment", "object-src 'self'"},
+		{"a.pdf", pdfDoc, "/?download=1", []string{"application/pdf"}, "attachment", "sandbox"},
 		{"a.png", string(png), "/", []string{"application/pdf"}, "attachment", "sandbox"},
 	}
 	for _, c := range cases {
