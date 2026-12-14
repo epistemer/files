@@ -5,7 +5,7 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [v0.1.1] - unreleased
+## [v0.1.1] - 2026-12-14
 
 Fixes from the cross-model review of 2026-12-14. `s3/v0.1.0` and
 `filesschema/v0.1.0` weren't tagged yet, so their fixes go out in those
