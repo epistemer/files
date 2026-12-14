@@ -25,6 +25,8 @@ first tags.
 - `files/s3`: `List` stops at the first name past the largest key and starts
   after the names that sort before the smallest, so a shared bucket's other
   objects aren't paged through to fill a page.
+- `files/wire` requires `s3` v0.1.0 instead of a local replace, so
+  `wire/v0.1.0` can be tagged.
 - `filesschema`: `pending_ttl` and `link_ttl` pin their Go names
   (`PendingTTL`, `LinkTTL`), so `files.Config`'s getters don't depend on
   cfgx's built-in initialisms.
