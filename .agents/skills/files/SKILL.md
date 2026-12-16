@@ -15,6 +15,8 @@ https://github.com/epistemer/files; `docs/interface.md` is the full contract
 (locked 2026-12-11, amendments A1–A6 in §12) and `docs/guide.md` has
 task-oriented examples. Load the `cfgx` and `errors` skills too.
 
+Release tags this skill is written for: `v0.1.1`, `filesschema/v0.1.0`, `s3/v0.1.0`, `wire/v0.1.0`.
+
 ## The model
 
 - **A file is bytes in a `Store` plus a record in files' own index** (a bbolt
