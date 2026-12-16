@@ -87,7 +87,7 @@ type File struct {
 	ContentType string    // sniffed from the bytes
 	Size        int64
 	SHA256      string    // hex, over the stored bytes
-	Scope       string    // opaque; "" if none (D19)
+	Scope       Scope     // A7: a declared kind and an id; zero if none (D19)
 	Private     bool      // A1: served only by ServeLink
 	Created     time.Time
 }
@@ -117,7 +117,7 @@ type InUse func(ctx context.Context, keys []string) (map[string]bool, error)
 type PutOption func(*putOptions)
 func Accept(types ...string) PutOption // content types; "image/*" matches raster images only; list image/svg+xml by name
 func MaxSize(n int64) PutOption        // down, or up to the hard cap
-func WithScope(s string) PutOption     // D19
+func WithScope(s Scope) PutOption      // D19, A7
 func Private() PutOption               // A1: served only by ServeLink (§6.1); needs the link secret
 func Public() PutOption                // A1: served by Serve, in a Files made WithPrivateDefault
 
@@ -138,7 +138,7 @@ func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) 
 
 // CallOption applies to Claim, Release, Open, Stat and Serve.
 type CallOption func(*callOptions)
-func RequireScope(s string) CallOption // ErrScope if the file's scope differs
+func RequireScope(s Scope) CallOption  // ErrScope if the file's scope differs
 ```
 
 `Put` refuses a file over `max_size` (nothing is kept), a type outside
@@ -254,7 +254,7 @@ func (f *Files) Serve(w http.ResponseWriter, r *http.Request, key string, opts .
 type ServeOption func(*serveOptions)
 func Inline(types ...string) ServeOption // default: a closed list of raster images, audio and video (never "image/*", SVG or PDF)
 func CacheControl(v string) ServeOption  // default "private, no-cache"
-func ServeScope(s string) ServeOption    // = RequireScope for Serve
+func ServeScope(s Scope) ServeOption     // = RequireScope for Serve
 ```
 
 Headers: `Content-Disposition` `inline` only for an inline-listed type without
@@ -296,7 +296,7 @@ type Link struct {
 
 type LinkOption func(*linkOptions)
 func ValidFor(d time.Duration) LinkOption // shorter than link_ttl; a longer one is cut to it; d <= 0 means link_ttl
-func LinkScope(s string) LinkOption       // = RequireScope for Link
+func LinkScope(s Scope) LinkOption        // = RequireScope for Link
 
 // ServeLink answers r with the file the token names, if the token is a valid,
 // unexpired link for subject (the one the request's session names).
@@ -755,3 +755,40 @@ D19) and epistemer can overturn it:
   `docs/guide.md`: the `InUse` rule, the commit-within-`pending_ttl` bound,
   the S3 notes of A5 and the rules for an app's URL fetcher (§10).
 
+### A7. Declared scope kinds (2026-12-16, breaking, v0.2.0)
+
+D19's scope was an opaque string, so an app wrote `"merchant:" + id` in one
+place and parsed it back in another, and a misspelled kind was a file no
+`RequireScope` would ever match: a bug found in review, not at build. neozp's
+rule is declarations over strings, so the kind is now declared and typed.
+
+```go
+type ScopeKind struct{ /* unexported name */ }
+func DeclareScopeKind(name string) ScopeKind  // panics on a bad or repeated name
+func ScopeKinds() []ScopeKind                 // every declared kind, sorted
+func LookupScopeKind(name string) (ScopeKind, bool)
+func (k ScopeKind) Of(id string) Scope        // the zero kind's Of is the zero Scope
+func (k ScopeKind) Name() string; String() string; IsZero() bool
+
+type Scope struct{ /* kind, id */ }
+func (s Scope) Kind() ScopeKind; ID() string; IsZero() bool
+func (s Scope) String() string                // "kind:id", "kind", or ""
+func (s Scope) MarshalText() ([]byte, error)  // no UnmarshalText
+```
+
+`WithScope`, `RequireScope`, `ServeScope`, `LinkScope` and `File.Scope` take
+a `Scope`. Decided for epistemer (Claude), on his standing rule to take the
+default and list it:
+
+- **A kind name** is 1 to 64 bytes: a-z first, then a-z, 0-9, `.`, `_`, `-`.
+  No `:`, so the stored text splits at its first `:`; an id may hold `:`.
+- **Storage is unchanged:** the record still keeps the text, field 6, so files
+  stored by v0.1 keep their scope ("merchant:4" reads back as kind merchant,
+  id 4). A file read back keeps a kind this process doesn't declare; `Kind()`
+  still names it.
+- **The id stays a string:** what the kind's id is (a number, a UUID) is the
+  app's, as before.
+- **No `UnmarshalText`:** a scope from a form or URL is made with a declared
+  kind's `Of`, so outside text can't name a kind the app didn't declare.
+- **The zero `Scope`** is no scope, as `""` was; `RequireScope(files.Scope{})`
+  matches only unscoped files.

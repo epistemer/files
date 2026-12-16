@@ -37,8 +37,9 @@ func Accept(types ...string) PutOption {
 // MaxSize lowers max_size for this Put; a larger value is cut to max_size.
 func MaxSize(n int64) PutOption { return func(o *putOptions) { o.maxSize = n } }
 
-// WithScope stores the file under scope s (D19).
-func WithScope(s string) PutOption { return func(o *putOptions) { o.scope = s } }
+// WithScope stores the file under scope s, made with a declared kind's Of
+// (D19, A-typed scopes).
+func WithScope(s Scope) PutOption { return func(o *putOptions) { o.scope = s.String() } }
 
 // Private makes the file served only by ServeLink (A1).
 func Private() PutOption { t := true; return func(o *putOptions) { o.private = &t } }

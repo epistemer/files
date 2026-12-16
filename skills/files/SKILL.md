@@ -74,6 +74,10 @@ _ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
 - `Accept("image/*")` is raster images only; SVG must be named.
 - `MaxSize(n)` lowers the limit per call. `WithScope(s)` tags a file;
   `RequireScope(s)` / `ServeScope(s)` / `LinkScope(s)` refuse other scopes.
+  A scope is a declared kind and an id, never a string:
+  `var Tickets = files.DeclareScopeKind("ticket")` once, then
+  `files.WithScope(Tickets.Of(id))`. `ScopeKinds()` and `LookupScopeKind`
+  list and find the kinds.
 - `Private()` and `Public()` choose per call; `WithPrivateDefault()` makes
   private the default. A private `Put` needs the link secret.
 - Errors (`errors.files.*`): `ErrTooLarge`, `ErrTypeNotAllowed`,

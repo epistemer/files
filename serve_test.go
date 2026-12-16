@@ -153,7 +153,7 @@ func TestServeNames(t *testing.T) {
 func TestServeRefuses(t *testing.T) {
 	f := filestest.New(t)
 	priv := put(t, f, "id.png", png, files.Private())
-	scoped := put(t, f, "a.png", png, files.WithScope("merchant:4"))
+	scoped := put(t, f, "a.png", png, files.WithScope(merchant.Of("4")))
 	rel := put(t, f, "r.png", png)
 	clock := filestest.ClockOf(t, f)
 	clock.Advance(16 * time.Minute)
@@ -169,10 +169,10 @@ func TestServeRefuses(t *testing.T) {
 			t.Errorf("%s: %v, %d bytes", key, err, w.Body.Len())
 		}
 	}
-	if _, err := get(t, serveKey(f, scoped.Key, files.ServeScope("merchant:5")), "/", nil); !errors.Is(err, files.ErrScope) {
+	if _, err := get(t, serveKey(f, scoped.Key, files.ServeScope(merchant.Of("5"))), "/", nil); !errors.Is(err, files.ErrScope) {
 		t.Fatalf("other scope: %v", err)
 	}
-	if w, err := get(t, serveKey(f, scoped.Key, files.ServeScope("merchant:4")), "/", nil); err != nil || w.Code != 200 {
+	if w, err := get(t, serveKey(f, scoped.Key, files.ServeScope(merchant.Of("4"))), "/", nil); err != nil || w.Code != 200 {
 		t.Fatalf("own scope: %v", err)
 	}
 
@@ -195,8 +195,8 @@ func TestServeRefuses(t *testing.T) {
 	}
 
 	// A private file in another scope says nothing of its scope.
-	ps := put(t, f, "p.png", png, files.Private(), files.WithScope("merchant:4"))
-	if _, err := get(t, serveKey(f, ps.Key, files.ServeScope("merchant:5")), "/", nil); !errors.Is(err, files.ErrNotFound) {
+	ps := put(t, f, "p.png", png, files.Private(), files.WithScope(merchant.Of("4")))
+	if _, err := get(t, serveKey(f, ps.Key, files.ServeScope(merchant.Of("5"))), "/", nil); !errors.Is(err, files.ErrNotFound) {
 		t.Fatalf("private, other scope: %v", err)
 	}
 }
@@ -266,7 +266,7 @@ func TestLink(t *testing.T) {
 	cfg := filestest.DefaultConfig()
 	f := filestest.NewWith(t, cfg, files.WithPrivateDefault())
 	clock := filestest.ClockOf(t, f)
-	file := put(t, f, "id.pdf", []byte(pdfDoc), files.WithScope("ticket:7"))
+	file := put(t, f, "id.pdf", []byte(pdfDoc), files.WithScope(ticket.Of("7")))
 	l, err := f.Link(ctx, file.Key, "staff:12")
 	if err != nil {
 		t.Fatal(err)
@@ -314,10 +314,10 @@ func TestLink(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := get(t, serveLink(f, l.Token, "staff:12", files.ServeScope("ticket:8")), "/", nil); !errors.Is(err, files.ErrLink) {
+	if _, err := get(t, serveLink(f, l.Token, "staff:12", files.ServeScope(ticket.Of("8"))), "/", nil); !errors.Is(err, files.ErrLink) {
 		t.Fatalf("other scope: %v", err)
 	}
-	if _, err := get(t, serveLink(f, l.Token, "staff:12", files.ServeScope("ticket:7")), "/", nil); err != nil {
+	if _, err := get(t, serveLink(f, l.Token, "staff:12", files.ServeScope(ticket.Of("7"))), "/", nil); err != nil {
 		t.Fatalf("own scope: %v", err)
 	}
 	// Forged under another secret.
@@ -344,7 +344,7 @@ func TestLinkOptionsAndErrors(t *testing.T) {
 	cfg := filestest.DefaultConfig()
 	f := filestest.NewWith(t, cfg)
 	now := filestest.ClockOf(t, f).Now()
-	file := put(t, f, "a.png", png, files.WithScope("ticket:7"))
+	file := put(t, f, "a.png", png, files.WithScope(ticket.Of("7")))
 	for d, want := range map[time.Duration]time.Duration{
 		0: 5 * time.Minute, -time.Second: 5 * time.Minute, time.Minute: time.Minute, time.Hour: 5 * time.Minute,
 	} {
@@ -378,13 +378,13 @@ func TestLinkOptionsAndErrors(t *testing.T) {
 		"no subject":  {file.Key, "", nil, files.ErrBadSubject},
 		"missing":     {"0123456789abcdef0123456789abcdef", "s", nil, files.ErrNotFound},
 		"bad key":     {"x", "s", nil, files.ErrBadKey},
-		"other scope": {file.Key, "s", []files.LinkOption{files.LinkScope("ticket:8")}, files.ErrScope},
+		"other scope": {file.Key, "s", []files.LinkOption{files.LinkScope(ticket.Of("8"))}, files.ErrScope},
 	} {
 		if _, err := f.Link(ctx, c.key, c.subject, c.opts...); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := f.Link(ctx, file.Key, "s", files.LinkScope("ticket:7")); err != nil {
+	if _, err := f.Link(ctx, file.Key, "s", files.LinkScope(ticket.Of("7"))); err != nil {
 		t.Fatal(err)
 	}
 	l, _ := f.Link(ctx, file.Key, "s")

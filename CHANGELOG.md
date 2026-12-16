@@ -5,6 +5,15 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [v0.2.0] - Unreleased
+
+### Changed (breaking)
+- A file's scope is a declared kind and an id (interface amendment A7):
+  `DeclareScopeKind`, `ScopeKinds`, `LookupScopeKind`, `ScopeKind.Of` and the
+  `Scope` type. `WithScope`, `RequireScope`, `ServeScope`, `LinkScope` and
+  `File.Scope` take a `Scope` instead of a string. Stored files keep their
+  scope: the record still holds the text `kind:id`.
+
 ## [v0.1.1] - 2026-12-14
 
 Fixes from the cross-model review of 2026-12-14. `s3/v0.1.0` and
