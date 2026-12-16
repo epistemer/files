@@ -230,3 +230,17 @@
 - **Open:** `wire/go.mod` still requires `s3` at v0.0.0 through a replace. It
   needs `s3/v0.1.0` tagged first, then a commit requiring it, then
   `wire/v0.1.0`.
+
+## 2026-12-16: declared scope kinds (amendment A7)
+
+- **Changed** a file's scope from an opaque string to a declared kind and an
+  id (`DeclareScopeKind(...).Of(id)`), so a misspelled kind fails to build
+  instead of quietly matching nothing. Breaking: v0.2.0.
+- **Decided for epistemer (Claude), on his standing rule:** A7's defaults (the
+  name rule, storage unchanged, the id stays a string, no `UnmarshalText`, the
+  zero `Scope` is no scope).
+- **Tested:** declaring, the panics, lookup, the sorted list, JSON, an id with
+  `:`, and unscoped files against `RequireScope`; the existing scope tests
+  now use declared kinds. gofmt, vet, staticcheck and `go test -race` pass.
+- **Waiting on:** a cross-model review, then the `v0.2.0` tag.
+

@@ -209,8 +209,8 @@ type callOptions struct {
 }
 
 // RequireScope makes the call fail with ErrScope if the file's scope differs.
-func RequireScope(s string) CallOption {
-	return func(o *callOptions) { o.scope, o.hasScope = s, true }
+func RequireScope(s Scope) CallOption {
+	return func(o *callOptions) { o.scope, o.hasScope = s.String(), true }
 }
 
 func callOpts(opts []CallOption) callOptions {

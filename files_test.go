@@ -87,14 +87,14 @@ func TestPutOpenClaim(t *testing.T) {
 
 func TestScope(t *testing.T) {
 	f := filestest.New(t)
-	file := put(t, f, "a.png", png, files.WithScope("merchant:4"))
-	if _, err := f.Stat(ctx, file.Key, files.RequireScope("merchant:5")); !errors.Is(err, files.ErrScope) {
+	file := put(t, f, "a.png", png, files.WithScope(merchant.Of("4")))
+	if _, err := f.Stat(ctx, file.Key, files.RequireScope(merchant.Of("5"))); !errors.Is(err, files.ErrScope) {
 		t.Fatalf("Stat in another scope: %v", err)
 	}
-	if err := f.Claim(ctx, []string{file.Key}, files.RequireScope("merchant:5")); !errors.Is(err, files.ErrScope) {
+	if err := f.Claim(ctx, []string{file.Key}, files.RequireScope(merchant.Of("5"))); !errors.Is(err, files.ErrScope) {
 		t.Fatalf("Claim in another scope: %v", err)
 	}
-	if err := f.Claim(ctx, []string{file.Key}, files.RequireScope("merchant:4")); err != nil {
+	if err := f.Claim(ctx, []string{file.Key}, files.RequireScope(merchant.Of("4"))); err != nil {
 		t.Fatal(err)
 	}
 }

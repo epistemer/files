@@ -59,8 +59,8 @@ type linkOptions struct {
 func ValidFor(d time.Duration) LinkOption { return func(o *linkOptions) { o.validFor = d } }
 
 // LinkScope is RequireScope for Link.
-func LinkScope(s string) LinkOption {
-	return func(o *linkOptions) { o.scope, o.hasScope = s, true }
+func LinkScope(s Scope) LinkOption {
+	return func(o *linkOptions) { o.scope, o.hasScope = s.String(), true }
 }
 
 const (

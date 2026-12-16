@@ -45,8 +45,8 @@ func Inline(types ...string) ServeOption {
 func CacheControl(v string) ServeOption { return func(o *serveOptions) { o.cacheControl = v } }
 
 // ServeScope is RequireScope for Serve and ServeLink.
-func ServeScope(s string) ServeOption {
-	return func(o *serveOptions) { o.scope, o.hasScope = s, true }
+func ServeScope(s Scope) ServeOption {
+	return func(o *serveOptions) { o.scope, o.hasScope = s.String(), true }
 }
 
 func serveOpts(opts []ServeOption) serveOptions {
