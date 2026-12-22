@@ -47,26 +47,37 @@ Release tags this skill is written for: `v0.1.1`, `v0.2.0`, `filesschema/v0.1.0`
 // schema
 var Files = filesschema.Group(filesschema.Local(), filesschema.S3())
 
-// main
-store, err := wire.NewStore(ctx, cfg, logger) // files.backend: local | s3, required
-if err != nil {
-	return err
+// main calls it, and prints its error
+func run(ctx context.Context, cfg *settings.Serve, logger *slog.Logger) error {
+	store, err := wire.NewStore(ctx, cfg, logger) // files.backend: local | s3, required
+	if err != nil {
+		return err
+	}
+	if c, ok := store.(io.Closer); ok {
+		defer c.Close()
+	}
+	index, err := bolt.Open(cfg.FilesIndex(), 0o600, nil)
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+	fs, err := files.New(store, index, cfg, app.FilesInUse, files.WithPrivateDefault())
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	swept := make(chan error, 1)
+	go func() { swept <- fs.Run(ctx) }() // the sweeper
+	err = serve(ctx, fs)                 // the app's own server, until ctx ends
+	stop()
+	return errors.Join(err, <-swept) // before index closes; Run gives nil when ctx ends
 }
-index, err := bolt.Open(cfg.FilesIndex(), 0o600, nil)
-if err != nil {
-	return err
-}
-fs, err := files.New(store, index, cfg, app.FilesInUse, files.WithPrivateDefault())
-if err != nil {
-	return err
-}
-go func() { errc <- fs.Run(ctx) }() // the sweeper
 ```
 
 - `files/wire`, `files/s3` and `filesschema` are **nested modules**; the root
   imports no cloud SDK. Tag names: `vX`, `s3/vX`, `wire/vX`, `filesschema/vX`.
-- `wire.NewStore` returns a `files.Store`; close it if it's an `io.Closer`.
-  `cfg.FilesBackend()` is a typed `files.Backend` (`files.BackendLocal`,
+- `cfg.FilesBackend()` is a typed `files.Backend` (`files.BackendLocal`,
   `files.BackendS3`): compare with those, never with `"s3"`.
 - Options: `WithLogger(l)`, `WithRecorder(func(files.Event))` (each state
   change: `Key`, `State`, `Cause`, `Time`), `WithClock(c)` for tests,
@@ -105,12 +116,17 @@ var (
 
 // the only place "staff:" appears; Link and ServeLink both call it
 func StaffSubject(id int64) string { return "staff:" + strconv.FormatInt(id, 10) }
-
-// the options that take a scope
-files.WithScope(AvatarFiles.Of(userID))  // Put, PutHeader: this user's file
-files.ServeScope(AvatarFiles.Of(userID)) // Serve, ServeLink: refuse any other
-files.WithScope(CatalogFiles.All())      // a file of the kind as a whole
 ```
+
+A scope goes in an option of the call:
+
+| Option | Calls |
+|---|---|
+| `files.WithScope(AvatarFiles.Of(userID))` | `Put`, `PutHeader`: tags the file |
+| `files.RequireScope(…)` | `Open`, `Stat`, `Claim`, `Release` |
+| `files.ServeScope(…)` | `Serve`, `ServeLink` |
+| `files.LinkScope(…)` | `Link` |
+
 
 - `DeclareScopeKind` panics on a bad name (a-z first, then a-z, 0-9, `.`, `_`,
   `-`; at most 64 bytes) or a repeated one: call it at package level only, in
@@ -119,16 +135,19 @@ files.WithScope(CatalogFiles.All())      // a file of the kind as a whole
   call given that scope is `ErrBadScope` (`ServeLink`: `ErrLink`). So is `Of`
   or `All` on a kind that isn't declared: the zero one `LookupScopeKind`
   returns with `false`, or an old file's `Scope.Kind()`.
-- `All()` isn't a wildcard: it doesn't match the files of `Of("4")`.
+- `CatalogFiles.All()` is the scope of a file that belongs to the kind as a
+  whole. It isn't a wildcard: it doesn't match the files of `Of("4")`.
 - `files.Scope{}` is no scope: `WithScope` stores the file unscoped and
   `RequireScope` matches **every unscoped file**. A `Scope` variable or field
   nobody set is one, so build the scope in the call, with `Of`.
 - `file.Scope` gives `Kind()`, `ID()`, `IsZero()`, `String()` and
-  `MarshalText`. There is no `UnmarshalText`: take an id from a request, never
-  a scope, and make the scope with `Of`. The index
-  keeps the text `kind:id`, so files stored by v0.1 as `"avatar:4"` are
-  `AvatarFiles.Of("4")`. An older text whose kind this process doesn't
-  declare, or whose id is empty, still matches `RequireScope(file.Scope)`, but
+  `MarshalText` (`ErrBadScope` for a refused scope). There is no
+  `UnmarshalText`: take an id from a request, never a scope, and make the
+  scope with `Of`.
+- The index keeps the text `kind:id`, or `kind` for `All()`, so files stored by v0.1 as `"avatar:4"` are
+  `AvatarFiles.Of("4")`. An older text that no declared
+  kind's `Of` or `All` gives (an undeclared kind, or `"avatar:"` with nothing
+  after the colon) still matches `RequireScope(file.Scope)`, but
   `Put` refuses it with `ErrBadScope`.
 - `ScopeKinds()` lists the declared kinds. Kind names are stored: treat them
   as permanent.

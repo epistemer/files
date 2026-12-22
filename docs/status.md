@@ -316,7 +316,7 @@
    call on a missing, a private and a badly named key too.
 5. **The skill said too little about old scopes.** It said `Put` refuses a
    stored scope whose kind "can't be declared"; it refuses one that *isn't*
-   declared, or has an empty id. *How it got in:* the text was written from one
+   declared, and one with a colon and no id after it. *How it got in:* the text was written from one
    example, an invalid name, not from `storable`. *Why nothing caught it:* no
    check compares a skill's sentences with the code; the cross-model look did.
    Its examples also dropped errors, which an agent would copy. They check them

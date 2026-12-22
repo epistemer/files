@@ -20,7 +20,8 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
   refuses with the new `ErrBadScope` (`errors.files.bad_scope`), and
   `ServeLink` with `ErrLink`; for a kind as a whole, call `All()`. `Put`
   stores only what a declared kind's `Of` or `All` gives, or no scope, so it
-  refuses an older file's scope whose kind isn't declared or whose id is empty.
+  refuses an older file's scope that neither would give: one whose kind isn't
+  declared, or a kind and a colon with no id after it.
 
 ## [v0.1.1] - 2026-12-14
 
