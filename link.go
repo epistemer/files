@@ -50,8 +50,7 @@ type LinkOption func(*linkOptions)
 
 type linkOptions struct {
 	validFor time.Duration
-	scope    string
-	hasScope bool
+	scope    scopeCheck
 }
 
 // ValidFor makes a link expire sooner than link_ttl; a longer one is cut to
@@ -60,7 +59,7 @@ func ValidFor(d time.Duration) LinkOption { return func(o *linkOptions) { o.vali
 
 // LinkScope is RequireScope for Link.
 func LinkScope(s Scope) LinkOption {
-	return func(o *linkOptions) { o.scope, o.hasScope = s.String(), true }
+	return func(o *linkOptions) { o.scope = requireScope(s) }
 }
 
 const (
@@ -85,6 +84,9 @@ func (f *Files) Link(_ context.Context, key, subject string, opts ...LinkOption)
 	if subject == "" {
 		return Link{}, ErrBadSubject
 	}
+	if err := o.scope.err(); err != nil {
+		return Link{}, err
+	}
 	cur, _, err := f.linkSecrets()
 	if err != nil {
 		return Link{}, err
@@ -93,8 +95,8 @@ func (f *Files) Link(_ context.Context, key, subject string, opts ...LinkOption)
 	if err != nil {
 		return Link{}, err
 	}
-	if o.hasScope && rec.Scope != o.scope {
-		return Link{}, ErrScope
+	if err := o.scope.check(rec); err != nil {
+		return Link{}, err
 	}
 	ttl := f.cfg.FilesLinkTTL()
 	if ttl <= 0 {
@@ -153,7 +155,7 @@ func (f *Files) ServeLink(w http.ResponseWriter, r *http.Request, token, subject
 	case err != nil:
 		return ErrLink
 	}
-	if o.check(rec) != nil {
+	if o.scope.check(rec) != nil {
 		return ErrLink
 	}
 	if err := f.serve(w, r, key, rec, o, "private, no-store", true); err != nil {

@@ -78,12 +78,15 @@ _ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
   `var Tickets = files.DeclareScopeKind("ticket")` once, then
   `files.WithScope(Tickets.Of(id))`. `ScopeKinds()` and `LookupScopeKind`
   list and find the kinds.
+- `Of("")` is refused: every call given it is `ErrBadScope` (`ServeLink`:
+  `ErrLink`), so a missing id reaches no file. For a kind as a whole, such as
+  one catalog, call `Catalog.All()`; it isn't a wildcard over the kind's ids.
 - `Private()` and `Public()` choose per call; `WithPrivateDefault()` makes
   private the default. A private `Put` needs the link secret.
 - Errors (`errors.files.*`): `ErrTooLarge`, `ErrTypeNotAllowed`,
   `ErrTooManyPending`, `ErrNotFound`, `ErrReleased` (a `Claim` of a releasing
   file), `ErrScope`, `ErrBadKey`, `ErrBackend`, `ErrLink`, `ErrLinkSecret`,
-  `ErrBadSubject`, `ErrNoInUse`, `ErrAlreadyRunning`. `ErrScope` and `ErrLink`
+  `ErrBadScope`, `ErrBadSubject`, `ErrNoInUse`, `ErrAlreadyRunning`. `ErrScope` and `ErrLink`
   answer as not found.
 
 ## Serving

@@ -23,11 +23,15 @@ func (f *Files) Open(ctx context.Context, key string, opts ...CallOption) (io.Re
 
 // Stat returns the file's record.
 func (f *Files) Stat(_ context.Context, key string, opts ...CallOption) (File, error) {
+	o, err := callOpts(opts)
+	if err != nil {
+		return File{}, err
+	}
 	r, err := f.servable(key)
 	if err != nil {
 		return File{}, err
 	}
-	if err := callOpts(opts).check(r); err != nil {
+	if err := o.scope.check(r); err != nil {
 		return File{}, err
 	}
 	return r.file(key), nil
@@ -51,7 +55,10 @@ func (f *Files) servable(key string) (record, error) {
 // Claim marks files held by a committed record. Twice is fine. A Releasing
 // file is ErrReleased, a missing one ErrNotFound; nothing changes then.
 func (f *Files) Claim(_ context.Context, keys []string, opts ...CallOption) error {
-	o := callOpts(opts)
+	o, err := callOpts(opts)
+	if err != nil {
+		return err
+	}
 	for _, k := range keys {
 		if !ValidKey(k) {
 			return ErrBadKey
@@ -59,7 +66,7 @@ func (f *Files) Claim(_ context.Context, keys []string, opts ...CallOption) erro
 	}
 	now := f.now()
 	var claimed []string
-	err := f.write(func(files, pending *bolt.Bucket) error {
+	err = f.write(func(files, pending *bolt.Bucket) error {
 		claimed = claimed[:0] // Batch may run fn again
 		for _, k := range keys {
 			v := files.Get([]byte(k))
@@ -70,7 +77,7 @@ func (f *Files) Claim(_ context.Context, keys []string, opts ...CallOption) erro
 			if err != nil {
 				return err
 			}
-			if err := o.check(r); err != nil {
+			if err := o.scope.check(r); err != nil {
 				return err
 			}
 			switch r.State {
@@ -99,7 +106,10 @@ func (f *Files) Claim(_ context.Context, keys []string, opts ...CallOption) erro
 // set Releasing, and the sweeper deletes them after release_grace, asking
 // InUse again first (A3).
 func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) error {
-	o := callOpts(opts)
+	o, err := callOpts(opts)
+	if err != nil {
+		return err
+	}
 	for _, k := range keys {
 		if !ValidKey(k) {
 			return ErrBadKey
@@ -134,7 +144,7 @@ func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) 
 			if err != nil {
 				return err
 			}
-			if err := o.check(r); err != nil {
+			if err := o.scope.check(r); err != nil {
 				return err
 			}
 			switch {

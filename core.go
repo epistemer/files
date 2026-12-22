@@ -203,29 +203,20 @@ func setState(files, pending *bolt.Bucket, key string, r record, s State, at tim
 // CallOption applies to Claim, Release, Open, Stat and Link.
 type CallOption func(*callOptions)
 
-type callOptions struct {
-	scope    string
-	hasScope bool
-}
+type callOptions struct{ scope scopeCheck }
 
-// RequireScope makes the call fail with ErrScope if the file's scope differs.
+// RequireScope makes the call fail with ErrScope if the file's scope differs,
+// and with ErrBadScope if s is one Of or All refused.
 func RequireScope(s Scope) CallOption {
-	return func(o *callOptions) { o.scope, o.hasScope = s.String(), true }
+	return func(o *callOptions) { o.scope = requireScope(s) }
 }
 
-func callOpts(opts []CallOption) callOptions {
+func callOpts(opts []CallOption) (callOptions, error) {
 	var o callOptions
 	for _, fn := range opts {
 		fn(&o)
 	}
-	return o
-}
-
-func (o callOptions) check(r record) error {
-	if o.hasScope && r.Scope != o.scope {
-		return ErrScope
-	}
-	return nil
+	return o, o.scope.err()
 }
 
 type systemClock struct{}

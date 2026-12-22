@@ -30,8 +30,7 @@ type ServeOption func(*serveOptions)
 type serveOptions struct {
 	inline       []string
 	cacheControl string
-	scope        string
-	hasScope     bool
+	scope        scopeCheck
 }
 
 // Inline replaces the list of types shown inline. A type not on the list is
@@ -46,7 +45,7 @@ func CacheControl(v string) ServeOption { return func(o *serveOptions) { o.cache
 
 // ServeScope is RequireScope for Serve and ServeLink.
 func ServeScope(s Scope) ServeOption {
-	return func(o *serveOptions) { o.scope, o.hasScope = s.String(), true }
+	return func(o *serveOptions) { o.scope = requireScope(s) }
 }
 
 func serveOpts(opts []ServeOption) serveOptions {
@@ -57,19 +56,16 @@ func serveOpts(opts []ServeOption) serveOptions {
 	return o
 }
 
-func (o serveOptions) check(r record) error {
-	if o.hasScope && r.Scope != o.scope {
-		return ErrScope
-	}
-	return nil
-}
-
 // Serve answers r with the public file at key (§6). A key that isn't one or
 // isn't stored, or is Releasing, or is private, is ErrNotFound; a scope
-// mismatch is ErrScope. Serve authorises nobody: the route does. Once the
-// headers are written an error is logged, not returned.
+// mismatch is ErrScope, and a scope Of or All refused is ErrBadScope. Serve
+// authorises nobody: the route does. Once the headers are written an error
+// is logged, not returned.
 func (f *Files) Serve(w http.ResponseWriter, r *http.Request, key string, opts ...ServeOption) error {
 	o := serveOpts(opts)
+	if err := o.scope.err(); err != nil {
+		return err
+	}
 	rec, err := f.servable(key)
 	switch {
 	case errors.Is(err, ErrBadKey):
@@ -80,7 +76,7 @@ func (f *Files) Serve(w http.ResponseWriter, r *http.Request, key string, opts .
 	if rec.Private { // before the scope, so another scope learns nothing
 		return ErrNotFound
 	}
-	if err := o.check(rec); err != nil {
+	if err := o.scope.check(rec); err != nil {
 		return err
 	}
 	return f.serve(w, r, key, rec, o, o.cacheControl, false)

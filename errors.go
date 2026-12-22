@@ -12,6 +12,7 @@ var (
 	ErrTooManyPending = errors.Key("errors.files.too_many_pending", "too many files are waiting to be saved", errors.Unavailable)
 	ErrReleased       = errors.Key("errors.files.released", "file was released", errors.Conflict)
 	ErrScope          = errors.Key("errors.files.scope", "file belongs to another scope", errors.NotFound)
+	ErrBadScope       = errors.Key("errors.files.bad_scope", "file scope needs a declared kind and an id", errors.Invalid)
 	ErrNoInUse        = errors.Key("errors.files.no_in_use", "files needs InUse or WithoutInUse", errors.Internal)
 	ErrAlreadyRunning = errors.Key("errors.files.already_running", "file sweeper is already running", errors.Conflict)
 	ErrBackend        = errors.Key("errors.files.backend", "file storage is unavailable", errors.Unavailable)

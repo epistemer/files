@@ -48,7 +48,7 @@ func (r record) filled() bool { return r.SHA256 != "" }
 
 func (r record) file(key string) File {
 	return File{Key: key, Name: r.Name, ContentType: r.ContentType, Size: r.Size,
-		SHA256: r.SHA256, Scope: parseScope(r.Scope), Private: r.Private, Created: r.Created}
+		SHA256: r.SHA256, Scope: Scope{text: r.Scope}, Private: r.Private, Created: r.Created}
 }
 
 func (r record) marshal() []byte {

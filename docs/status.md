@@ -244,3 +244,46 @@
   now use declared kinds. gofmt, vet, staticcheck and `go test -race` pass.
 - **Waiting on:** a cross-model review, then the `v0.2.0` tag.
 
+## 2026-12-22: the review of declared scope kinds (amendment A8)
+
+- **Reviewed** by Gemini Neon (High), the cross-model review A7 waited for.
+  Its findings on scopes that widen by mistake, on stored scopes and on the
+  missing tests are fixed; each fix has a test that failed before it. The fixes are
+  Claude's, so they need a Gemini look before the merge.
+- **Changed:** `Of` refuses an empty id and the zero kind; `All()` is the kind
+  as a whole; a `Scope` keeps its stored text exactly; `Put` refuses a scope
+  whose kind isn't declared; `ErrBadScope`. The kinds are behind a read-write
+  lock.
+- **Decided for epistemer (Claude), on his standing rule:** A8, above all that
+  an empty id is refused with an error at the call, not a panic.
+- **Not taken:** making the zero `Scope` match nothing in `RequireScope`. A7
+  settled that it means "unscoped", and no mistake produces it any more.
+- **Waiting on:** the Gemini look, then the `v0.2.0` tag.
+
+### Postmortem
+
+1. **An empty id shared files between callers.** *How it got in:* A7 replaced
+   strings with a kind and an id, and gave the kind-wide scope the empty id
+   because that kept v0.1's stored text. The one value that means "nobody
+   supplied an id" became a valid, matchable scope. *Why nothing caught it:*
+   the test asserted the behaviour (`catalog.Of("")` is `"catalog"`), so it
+   read as intended; no test asked what an id that is missing at run time
+   does. *What catches it now:* `TestRefusedScopes` makes every call that
+   takes a scope with each mistaken scope, on unscoped, scoped and kind-wide
+   files.
+2. **An unknown kind became "no scope".** *How it got in:* the zero kind's
+   `Of` returned the zero `Scope` as a harmless default, but the zero `Scope`
+   has a meaning of its own: store unscoped, match unscoped. *Why nothing
+   caught it:* again a test asserted it, and `LookupScopeKind`'s `false` was
+   only tested on its own, never followed into a call. *What catches it now:*
+   the same test, with a looked-up kind that isn't declared.
+3. **A stored scope didn't survive a read.** *How it got in:* `Scope` kept the
+   two halves of the text and joined them again, which loses a trailing `:`,
+   while the check compares the stored text. A7 said stored files keep their
+   scope and was only true of texts A7 itself writes. *Why nothing caught it:*
+   the round-trip test stored its scopes through the new API, so it never saw a
+   text only v0.1 could write. *What catches it now:* `TestStoredScopes`
+   writes ten such texts into the index by hand.
+
+The pattern in all three: the tests covered the values the new API makes on
+purpose, not the ones a mistake or an older release makes.
