@@ -145,8 +145,8 @@ func TestOps(t *testing.T) {
 			key := fmt.Sprintf("ops/%s/%032x", m.name, time.Now().UnixNano())
 			body := make([]byte, 100_000)
 			rand.Read(body)
-			// An Arabic, 300-rune name: metadata must carry it (the index can be rebuilt from it).
-			name := strings.Repeat("ملف", 100) + ".pdf" // 604 bytes: past the brief's 255-byte cap, to see each client's limit
+			// A 300-rune name, two bytes to a rune: metadata must carry it (the index can be rebuilt from it).
+			name := strings.Repeat("éèê", 100) + ".pdf" // 604 bytes: past the brief's 255-byte cap, to see each client's limit
 			if os.Getenv("LONG_NAME") == "" {
 				name = strings.ToValidUTF8(name[:250], "") + ".pdf" // the cap (D8): what the package would store
 			}

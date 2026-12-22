@@ -134,7 +134,7 @@ func TestServeNames(t *testing.T) {
 	f := filestest.New(t)
 	for name, want := range map[string]string{
 		"report.pdf":    `attachment; filename="report.pdf"`,
-		"صورة.png":      `inline; filename="____.png"; filename*=UTF-8''%D8%B5%D9%88%D8%B1%D8%A9.png`,
+		"résumé.png":    `inline; filename="r_sum_.png"; filename*=UTF-8''r%C3%A9sum%C3%A9.png`,
 		`a "b";c.png`:   `inline; filename="a _b_;c.png"; filename*=UTF-8''a%20%22b%22%3Bc.png`,
 		"100% done.png": `inline; filename="100_ done.png"; filename*=UTF-8''100%25%20done.png`,
 	} {

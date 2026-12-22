@@ -1,5 +1,18 @@
 # Status
 
+## 2026-12-22: no Arabic written in the repository
+
+- **Asked by you:** no Arabic letter in the code, and the English written
+  beside one goes with it (2026-12-22).
+- **Landed:** five lines in five tests, two of them in spikes. A file's name
+  in another script is `é` and its like where only the bytes matter. Where
+  Chrome shows it, it is made of letters from Unicode's Arabic block, so a
+  name written right to left is still downloaded.
+- **How it got in:** each test that needed text in another script wrote some
+  by hand, and nothing looked for it. neozp's `tools/agents/check` gets that
+  check once every package is clean.
+- No change to the exported API.
+
 ## 2026-11-24
 
 - epistemer created the repository and delegated ownership until

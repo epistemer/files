@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/chromedp"
@@ -125,10 +126,22 @@ func TestHTMLAndSVGDoNotRunScript(t *testing.T) {
 	}
 }
 
+// arabicName is a file's name in letters of the Arabic block, which are written
+// right to left.
+func arabicName() string {
+	var name []rune
+	for r := rune(unicode.Arabic.R16[0].Lo); len(name) < 20; r++ {
+		if unicode.IsLetter(r) {
+			name = append(name, r)
+		}
+	}
+	return string(name) + "_2027.pdf"
+}
+
 // An Arabic name and a 300-byte one arrive intact as the download's name.
 func TestFileNamesInTheDownload(t *testing.T) {
 	long := strings.Repeat("a", 296) + ".pdf"
-	arabic := "تقرير_المؤتمر_٢٠٢٧.pdf"
+	arabic := arabicName()
 	for _, name := range []string{arabic, long, "plain name (1).pdf", `quote".pdf`} {
 		t.Run(name[:min(len(name), 12)], func(t *testing.T) {
 			srv := site(t, map[string]File{"/f": {Name: name, Type: "application/pdf", ETag: `"1"`, Data: pdf()}}, Options{})
