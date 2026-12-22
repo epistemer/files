@@ -753,7 +753,7 @@ D19) and epistemer can overturn it:
 - **`filesschema`'s getters** are those of §7's table. `FilesIndex() string`
   is in the table but not in `files.Config`: `files.New` takes an open index,
   and the app passes the path to `bolt.Open`. `local.dir` completes as a directory.
-- **The skill is `skills/files/SKILL.md`**, as messages' is, and the guide is
+- **The skill is `.claude/skills/files/SKILL.md`** (a copy for agy in `.agents/`), as messages' is, and the guide is
   `docs/guide.md`: the `InUse` rule, the commit-within-`pending_ttl` bound,
   the S3 notes of A5 and the rules for an app's URL fetcher (§10).
 
