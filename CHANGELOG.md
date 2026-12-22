@@ -5,7 +5,7 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [v0.2.0] - Unreleased
+## [v0.2.0] - 2026-12-22
 
 ### Changed (breaking)
 - A file's scope is a declared kind and an id (interface amendment A7):
