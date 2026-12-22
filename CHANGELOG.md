@@ -5,6 +5,24 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [v0.2.0] - 2026-12-22
+
+### Changed (breaking)
+- A file's scope is a declared kind and an id (interface amendment A7):
+  `DeclareScopeKind`, `ScopeKinds`, `LookupScopeKind`, `ScopeKind.Of`,
+  `ScopeKind.All` and the `Scope` type. `WithScope`, `RequireScope`,
+  `ServeScope`, `LinkScope` and `File.Scope` take a `Scope` instead of a
+  string. Stored files keep their scope: the record still holds the text
+  `kind:id`, or `kind` for `All()`, and any other text v0.1 stored reads back
+  exactly as it was.
+- A scope made by mistake reaches no file (amendment A8). `Of` with an empty
+  id, and `Of` or `All` on a kind that isn't declared, give a scope every call
+  refuses with the new `ErrBadScope` (`errors.files.bad_scope`), and
+  `ServeLink` with `ErrLink`; for a kind as a whole, call `All()`. `Put`
+  stores only what a declared kind's `Of` or `All` gives, or no scope, so it
+  refuses an older file's scope that neither would give: one whose kind isn't
+  declared, or a kind and a colon with no id after it.
+
 ## [v0.1.1] - 2026-12-14
 
 Fixes from the cross-model review of 2026-12-14. `s3/v0.1.0` and

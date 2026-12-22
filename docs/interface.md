@@ -87,7 +87,7 @@ type File struct {
 	ContentType string    // sniffed from the bytes
 	Size        int64
 	SHA256      string    // hex, over the stored bytes
-	Scope       string    // opaque; "" if none (D19)
+	Scope       Scope     // A7: a declared kind and an id; zero if none (D19)
 	Private     bool      // A1: served only by ServeLink
 	Created     time.Time
 }
@@ -117,7 +117,7 @@ type InUse func(ctx context.Context, keys []string) (map[string]bool, error)
 type PutOption func(*putOptions)
 func Accept(types ...string) PutOption // content types; "image/*" matches raster images only; list image/svg+xml by name
 func MaxSize(n int64) PutOption        // down, or up to the hard cap
-func WithScope(s string) PutOption     // D19
+func WithScope(s Scope) PutOption      // D19, A7
 func Private() PutOption               // A1: served only by ServeLink (§6.1); needs the link secret
 func Public() PutOption                // A1: served by Serve, in a Files made WithPrivateDefault
 
@@ -138,7 +138,7 @@ func (f *Files) Release(ctx context.Context, keys []string, opts ...CallOption) 
 
 // CallOption applies to Claim, Release, Open, Stat and Serve.
 type CallOption func(*callOptions)
-func RequireScope(s string) CallOption // ErrScope if the file's scope differs
+func RequireScope(s Scope) CallOption  // ErrScope if the file's scope differs
 ```
 
 `Put` refuses a file over `max_size` (nothing is kept), a type outside
@@ -254,7 +254,7 @@ func (f *Files) Serve(w http.ResponseWriter, r *http.Request, key string, opts .
 type ServeOption func(*serveOptions)
 func Inline(types ...string) ServeOption // default: a closed list of raster images, audio and video (never "image/*", SVG or PDF)
 func CacheControl(v string) ServeOption  // default "private, no-cache"
-func ServeScope(s string) ServeOption    // = RequireScope for Serve
+func ServeScope(s Scope) ServeOption     // = RequireScope for Serve
 ```
 
 Headers: `Content-Disposition` `inline` only for an inline-listed type without
@@ -296,7 +296,7 @@ type Link struct {
 
 type LinkOption func(*linkOptions)
 func ValidFor(d time.Duration) LinkOption // shorter than link_ttl; a longer one is cut to it; d <= 0 means link_ttl
-func LinkScope(s string) LinkOption       // = RequireScope for Link
+func LinkScope(s Scope) LinkOption        // = RequireScope for Link
 
 // ServeLink answers r with the file the token names, if the token is a valid,
 // unexpired link for subject (the one the request's session names).
@@ -314,8 +314,9 @@ func (f *Files) ServeLink(w http.ResponseWriter, r *http.Request, token, subject
   then under the previous one; the expiry is checked after the MAC, and the
   index is read only after both, so a forged token costs no read.
 - **Errors.** `Link`: `ErrNotFound` for a missing or `Releasing` key,
-  `ErrScope` on a `LinkScope` mismatch, `ErrLinkSecret` when the secret is
-  unset or too short, `ErrBadSubject` for an empty subject. `ServeLink`:
+  `ErrScope` on a `LinkScope` mismatch, `ErrBadScope` on a refused one (A8),
+  `ErrLinkSecret` when the secret is unset or too short, `ErrBadSubject` for
+  an empty subject. `ServeLink`:
   `ErrLinkSecret` as for `Link`; `ErrBackend` when the store fails; and
   `ErrLink` for everything else (an empty subject, a malformed, forged,
   expired or other subject's token, a file gone, `Releasing` or outside
@@ -496,6 +497,7 @@ commit failure then `AssertSettled`; the serving header tests with `<script>`,
 | `ErrTooManyPending` | `errors.files.too_many_pending` | `too many files are waiting to be saved` | `Unavailable` | pending caps reached |
 | `ErrReleased` | `errors.files.released` | `file was released` | `Conflict` | `Claim` of a `Releasing` file |
 | `ErrScope` | `errors.files.scope` | `file belongs to another scope` | `NotFound` | `RequireScope` mismatch (answers as not found: it doesn't say the file exists) |
+| `ErrBadScope` | `errors.files.bad_scope` | `file scope needs a declared kind and an id` | `Invalid` | a scope `Of` or `All` refused, in any call but `ServeLink`; `WithScope` of a kind not declared (A8) |
 | `ErrNoInUse` | `errors.files.no_in_use` | `files needs InUse or WithoutInUse` | `Internal` | `New` with a nil `InUse` and no opt-out |
 | `ErrAlreadyRunning` | `errors.files.already_running` | `file sweeper is already running` | `Conflict` | `Run` twice |
 | `ErrBackend` | `errors.files.backend` | `file storage is unavailable` | `Unavailable` | a store failure (wraps the cause; no credential) |
@@ -755,3 +757,87 @@ D19) and epistemer can overturn it:
   `docs/guide.md`: the `InUse` rule, the commit-within-`pending_ttl` bound,
   the S3 notes of A5 and the rules for an app's URL fetcher (§10).
 
+### A7. Declared scope kinds (2026-12-16, breaking, v0.2.0)
+
+D19's scope was an opaque string, so an app wrote `"merchant:" + id` in one
+place and parsed it back in another, and a misspelled kind was a file no
+`RequireScope` would ever match: a bug found in review, not at build. neozp's
+rule is declarations over strings, so the kind is now declared and typed.
+
+```go
+type ScopeKind struct{ /* unexported name */ }
+func DeclareScopeKind(name string) ScopeKind  // panics on a bad or repeated name
+func ScopeKinds() []ScopeKind                 // every declared kind, sorted
+func LookupScopeKind(name string) (ScopeKind, bool)
+func (k ScopeKind) Of(id string) Scope        // refuses an empty id, and a kind not declared (A8)
+func (k ScopeKind) All() Scope                // the kind as a whole; refuses a kind not declared (A8)
+func (k ScopeKind) Name() string; String() string; IsZero() bool
+
+type Scope struct{ /* the stored text (A8) */ }
+func (s Scope) Kind() ScopeKind; ID() string; IsZero() bool
+func (s Scope) String() string                // "kind:id", "kind", or ""
+func (s Scope) MarshalText() ([]byte, error)  // no UnmarshalText
+```
+
+`WithScope`, `RequireScope`, `ServeScope`, `LinkScope` and `File.Scope` take
+a `Scope`. Decided for epistemer (Claude), on his standing rule to take the
+default and list it:
+
+- **A kind name** is 1 to 64 bytes: a-z first, then a-z, 0-9, `.`, `_`, `-`.
+  No `:`, so the stored text splits at its first `:`; an id may hold `:`.
+- **Storage is unchanged:** the record still keeps the text, field 6, so files
+  stored by v0.1 keep their scope ("merchant:4" reads back as kind merchant,
+  id 4). A file read back keeps a kind this process doesn't declare; `Kind()`
+  still names it.
+- **The id stays a string:** what the kind's id is (a number, a UUID) is the
+  app's, as before.
+- **No `UnmarshalText`:** a scope from a form or URL is made with a declared
+  kind's `Of`, so outside text can't name a kind the app didn't declare.
+- **The zero `Scope`** is no scope, as `""` was; `RequireScope(files.Scope{})`
+  matches only unscoped files.
+
+### A8. Scopes that fail closed (2026-12-22, part of the same breaking v0.2.0)
+
+The cross-model review of A7 found three ways a mistake at run time widened a
+scope without a word: an empty id gave the kind's own scope, so two callers
+whose id was missing shared files; the zero `ScopeKind`, which
+`LookupScopeKind` gives for an unknown name, gave the zero `Scope`, so a file
+was stored unscoped and matched as unscoped; and a scope read from a v0.1
+record lost its exact text, so `"merchant:"` read back equal to the kind as a
+whole and no longer matched its own file. Decided for epistemer (Claude), on
+his standing rule to take the default and list it:
+
+```go
+func (k ScopeKind) Of(id string) Scope // an empty id, or a kind not declared: a refused scope
+func (k ScopeKind) All() Scope         // the kind as a whole, stored as "kind"
+var ErrBadScope                        // errors.files.bad_scope, Invalid
+```
+
+- **`Of` refuses an empty id and a kind this process doesn't declare:** the
+  zero kind, or one an older file's `Scope.Kind()` gives. `All` refuses the
+  same kinds. It doesn't panic, since an
+  id comes from a request: it returns a refused `Scope`, which is never zero
+  and equals no scope of a file. `Put` with one stores nothing, and `Open`,
+  `Stat`, `Claim`, `Release`, `Serve` and `Link` fail, all with `ErrBadScope`,
+  before they look for the file, so the answer doesn't say whether there is
+  one. `ServeLink` answers `ErrLink`, as for everything else (§6.1).
+  `MarshalText` of one is `ErrBadScope`, its `Kind()` is zero and its `ID()`
+  empty, so it can't be read as the kind as a whole.
+- **`All()` is the kind as a whole,** what `Of("")` meant: a kind with one
+  scope only, such as a catalog. The stored text is the same, `"kind"`. It
+  isn't a wildcard: `All()` doesn't match the files of `Of("4")`.
+- **A `Scope` keeps its stored text exactly.** Any scope v0.1 stored
+  (`"merchant:"`, `":x"`, `"Tenant:4"`) reads back as itself, encodes to JSON
+  as itself, is zero only when it is `""`, and reaches its own file through
+  `RequireScope(file.Scope)`.
+- **`Put` stores only a declared kind's scope.** A scope read from a file
+  whose kind this process doesn't declare, or that has an empty id, is
+  `ErrBadScope` in `WithScope`; the file that has it stays readable. v0.1's
+  scopes were any string: one whose part before the first `:` isn't a valid
+  kind name can't be declared, so code reaches its file with no scope option
+  or with the scope read from the file, and a new file needs a declared kind.
+- **The zero `Scope` is unchanged:** `files.Scope{}` written out still means
+  no scope, and `RequireScope(files.Scope{})` still matches only unscoped
+  files. No `Of` or `All` produces it, but a `files.Scope` variable or field
+  nobody set is one: it stores a file unscoped and matches unscoped files, so
+  build a scope where it is used, with `Of`, instead of filling it in later.

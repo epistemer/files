@@ -1,21 +1,20 @@
 ---
 name: files
-description: How to use files (github.com/epistemer/files), neozp's file storage package for the files people upload, kept on local disk or in an S3-compatible bucket and tied to the records that hold them. Use it when storing uploads (Put, PutHeader, Accept, MaxSize, WithScope), declaring scopes and link subjects once as package-level constants, reading files back (Open, Stat, Each, Entry, State, RequireScope), keeping or dropping them with their records (Claim, Release, InUse, the sweeper Run or Sweep, Reconcile, Rebuild, Compact, Recorder and Event), serving them (Serve, Inline, DefaultInline, CacheControl, ServeScope, ?download), private files and their signed links (Private, Public, WithPrivateDefault, Link, ValidFor, LinkScope, ServeLink, link_secret rotation), wiring the store (files/wire NewStore, files/local, files/s3 WithMaxUploads, files.backend, BackendLocal, BackendS3), adding filesschema to a cfgx schema, answering its errors (errors.files.*), or testing with filestest (New, NewWith, Held, Sweep, AssertSettled, AssertStored, AssertNoOrphans, TestStore).
+description: How to use files (github.com/epistemer/files), neozp's file storage package for the files people upload, kept on local disk or in an S3-compatible bucket and tied to the records that hold them. Use it when storing uploads (Put, PutHeader, Accept, MaxSize, WithScope), declaring scope kinds and link subjects once at package level (DeclareScopeKind, ScopeKind.Of, ScopeKind.All, Scope, LookupScopeKind, ScopeKinds), reading files back (Open, Stat, Each, Entry, State, RequireScope), keeping or dropping them with their records (Claim, Release, InUse, the sweeper Run or Sweep, Reconcile, Rebuild, Compact, Recorder and Event), serving them (Serve, Inline, DefaultInline, CacheControl, ServeScope, ?download), private files and their signed links (Private, Public, WithPrivateDefault, Link, ValidFor, LinkScope, ServeLink, link_secret rotation), wiring the store (files/wire NewStore, files/local, files/s3 WithMaxUploads, files.backend, BackendLocal, BackendS3), adding filesschema to a cfgx schema, answering its errors (errors.files.*), or testing with filestest (New, NewWith, Held, Sweep, AssertSettled, AssertStored, AssertNoOrphans, TestStore).
 ---
 
 # Using files
 
-Written for **files v0.1.1** (2026-12-14), with `s3/v0.1.0`, `wire/v0.1.0`
-and `filesschema/v0.1.0` (their first tags carry v0.1.1's fixes), cfgx
-`v0.5.0`, errors `v0.2.0` and bbolt. v0.1.1 changed no API: `?download`
-gets the strict CSP for a PDF too, and filesschema pins the Go names
-`PendingTTL` and `LinkTTL`. Look at the version in the app's `go.mod`; if
-it's newer, read the repo's `CHANGELOG.md`. The source is
+Written for **files v0.2.0**, with `s3/v0.1.0`, `wire/v0.1.0` and
+`filesschema/v0.1.0`, cfgx `v0.5.0`, errors `v0.2.0` and bbolt. v0.2.0 is
+breaking: a scope is a declared kind and an id, not a string (A7, A8), so the
+scope examples here don't compile on v0.1. Look at the version in the app's
+`go.mod`; if it's newer, read the repo's `CHANGELOG.md`. The source is
 https://github.com/epistemer/files; `docs/interface.md` is the full contract
-(locked 2026-12-11, amendments A1–A6 in §12) and `docs/guide.md` has
+(locked 2026-12-11, amendments A1–A8 in §12) and `docs/guide.md` has
 task-oriented examples. Load the `cfgx` and `errors` skills too.
 
-Release tags this skill is written for: `v0.1.1`, `filesschema/v0.1.0`, `s3/v0.1.0`, `wire/v0.1.0`.
+Release tags this skill is written for: `v0.1.1`, `v0.2.0`, `filesschema/v0.1.0`, `s3/v0.1.0`, `wire/v0.1.0`.
 
 ## The model
 
@@ -48,28 +47,49 @@ Release tags this skill is written for: `v0.1.1`, `filesschema/v0.1.0`, `s3/v0.1
 // schema
 var Files = filesschema.Group(filesschema.Local(), filesschema.S3())
 
-// main
-store, err := wire.NewStore(ctx, cfg, logger)       // files.backend: local | s3, required
-index, err := bolt.Open(cfg.FilesIndex(), 0o600, nil)
-fs, err := files.New(store, index, cfg, app.FilesInUse, files.WithPrivateDefault())
-go fs.Run(ctx)                                       // the sweeper
+// main calls it, and prints its error
+func run(ctx context.Context, cfg *settings.Serve, logger *slog.Logger) error {
+	store, err := wire.NewStore(ctx, cfg, logger) // files.backend: local | s3, required
+	if err != nil {
+		return err
+	}
+	if c, ok := store.(io.Closer); ok {
+		defer c.Close()
+	}
+	index, err := bolt.Open(cfg.FilesIndex(), 0o600, nil)
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+	fs, err := files.New(store, index, cfg, app.FilesInUse, files.WithPrivateDefault())
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	swept := make(chan error, 1)
+	go func() { swept <- fs.Run(ctx) }() // the sweeper
+	err = serve(ctx, fs)                 // the app's own server, until ctx ends
+	stop()
+	return errors.Join(err, <-swept) // before index closes; Run gives nil when ctx ends
+}
 ```
 
 - `files/wire`, `files/s3` and `filesschema` are **nested modules**; the root
   imports no cloud SDK. Tag names: `vX`, `s3/vX`, `wire/vX`, `filesschema/vX`.
-- `wire.NewStore` returns a `files.Store`; close it if it's an `io.Closer`.
-  `cfg.FilesBackend()` is a typed `files.Backend` (`files.BackendLocal`,
+- `cfg.FilesBackend()` is a typed `files.Backend` (`files.BackendLocal`,
   `files.BackendS3`): compare with those, never with `"s3"`.
 - Options: `WithLogger(l)`, `WithRecorder(func(files.Event))` (each state
   change: `Key`, `State`, `Cause`, `Time`), `WithClock(c)` for tests,
-  `WithoutInUse()`. Instead of `go fs.Run(ctx)`, a jobs task may call
+  `WithoutInUse()`. Instead of `fs.Run`, a jobs task may call
   `fs.Sweep(ctx)` on a schedule; `Run` twice is `ErrAlreadyRunning`.
 - Settings (`files.*`): `backend`, `max_size` (20 MiB), `pending_ttl` (15m),
   `release_grace` (1m), `max_pending_files` (1000), `max_pending_bytes`
   (1 GiB), `index` (`files-index.db`), `link_ttl` (5m), `link_secret` and
   `link_secret_previous` (32 bytes or more), `local.dir` (`files`), and
   `s3.endpoint`, `s3.bucket`, `s3.region`, `s3.access_key`, `s3.secret_key`,
-  `s3.path_style`.
+  `s3.path_style`. filesschema pins the getters' names (`FilesPendingTTL`,
+  `FilesLinkTTL`), so they don't depend on the app's initialisms.
 - Each getter is read at every call, so a changed `link_secret` or
   `link_ttl` applies without a restart; a secret under 32 bytes counts as
   unset (logged, fails closed).
@@ -84,28 +104,53 @@ go fs.Run(ctx)                                       // the sweeper
 
 neozp's rule: a name is declared once as a typed package-level value and
 used by its Go identifier, so a typo fails the build, not a code review.
-files' scopes and link subjects are **plain strings** in v0.1 (`WithScope`,
-`RequireScope`, `ServeScope`, `LinkScope` take `string`; so do `Link`'s and
-`ServeLink`'s `subject`). files declares no scope type, so the app declares
-its own once, next to the records that hold the keys, and never repeats the
-literal:
+A scope is a declared kind and an id; a link's `subject` is still a plain
+string, so the app builds it in one place:
 
 ```go
-// package app: one place for every scope and subject prefix
-const (
-	ScopeAvatars     = "avatars"     // untyped: passes straight to WithScope
-	ScopeAttachments = "attachments"
+// package app, next to the records that hold the keys
+var (
+	AvatarFiles  = files.DeclareScopeKind("avatar") // one per kind of thing that owns files
+	CatalogFiles = files.DeclareScopeKind("catalog")
 )
 
 // the only place "staff:" appears; Link and ServeLink both call it
 func StaffSubject(id int64) string { return "staff:" + strconv.FormatInt(id, 10) }
-
-f, err := fs.PutHeader(ctx, h, files.Accept("image/*"), files.Public(), files.WithScope(ScopeAvatars))
-err = fs.Serve(w, r, key, files.ServeScope(ScopeAvatars))
 ```
 
-- A named type (`type Scope string`) works too but needs `string(s)` at each
-  call, since files takes `string`.
+A scope goes in an option of the call:
+
+| Option | Calls |
+|---|---|
+| `files.WithScope(AvatarFiles.Of(userID))` | `Put`, `PutHeader`: tags the file |
+| `files.RequireScope(…)` | `Open`, `Stat`, `Claim`, `Release` |
+| `files.ServeScope(…)` | `Serve`, `ServeLink` |
+| `files.LinkScope(…)` | `Link` |
+
+
+- `DeclareScopeKind` panics on a bad name (a-z first, then a-z, 0-9, `.`, `_`,
+  `-`; at most 64 bytes) or a repeated one: call it at package level only, in
+  tests too.
+- **`Of("")` is refused**, so an id missing at run time reaches no file: every
+  call given that scope is `ErrBadScope` (`ServeLink`: `ErrLink`). So is `Of`
+  or `All` on a kind that isn't declared: the zero one `LookupScopeKind`
+  returns with `false`, or an old file's `Scope.Kind()`.
+- `CatalogFiles.All()` is the scope of a file that belongs to the kind as a
+  whole. It isn't a wildcard: it doesn't match the files of `Of("4")`.
+- `files.Scope{}` is no scope: `WithScope` stores the file unscoped and
+  `RequireScope` matches **every unscoped file**. A `Scope` variable or field
+  nobody set is one, so build the scope in the call, with `Of`.
+- `file.Scope` gives `Kind()`, `ID()`, `IsZero()`, `String()` and
+  `MarshalText` (`ErrBadScope` for a refused scope). There is no
+  `UnmarshalText`: take an id from a request, never a scope, and make the
+  scope with `Of`.
+- The index keeps the text `kind:id`, or `kind` for `All()`, so files stored by v0.1 as `"avatar:4"` are
+  `AvatarFiles.Of("4")`. An older text that no declared
+  kind's `Of` or `All` gives (an undeclared kind, or `"avatar:"` with nothing
+  after the colon) still matches `RequireScope(file.Scope)`, but
+  `Put` refuses it with `ErrBadScope`.
+- `ScopeKinds()` lists the declared kinds. Kind names are stored: treat them
+  as permanent.
 - Use the framework's typed values where they exist: `files.Err*` with
   `errors.Is`, `files.Pending`/`Kept`/`Releasing`/`Deleted` for `State`,
   `files.BackendLocal`/`BackendS3`, and the generated route builders from
@@ -121,10 +166,17 @@ err = fs.Serve(w, r, key, files.ServeScope(ScopeAvatars))
 ## Saving and dropping
 
 ```go
-f, err := fs.PutHeader(ctx, h, files.Accept("image/*"), files.Public(), files.WithScope(ScopeAvatars))
-err = db.SaveAvatar(ctx, user, f.Key)    // commit within pending_ttl of Put
-_ = fs.Claim(ctx, []string{f.Key})
-_ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
+f, err := fs.PutHeader(ctx, h, files.Accept("image/*"), files.Public(), files.WithScope(AvatarFiles.Of(userID)))
+if err != nil {
+	return err
+}
+if err := db.SaveAvatar(ctx, user, f.Key); err != nil { // commit within pending_ttl of Put
+	return err // the sweeper removes the file
+}
+_ = fs.Claim(ctx, []string{f.Key}) // best effort: InUse finds the record
+if oldKey != "" {
+	_ = fs.Release(ctx, []string{oldKey}) // after the record without it commits
+}
 ```
 
 - `Accept("image/*")` is raster images only; SVG must be named.
@@ -140,7 +192,7 @@ _ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
   private the default. A private `Put` needs the link secret.
 - Errors (`errors.files.*`): `ErrTooLarge`, `ErrTypeNotAllowed`,
   `ErrTooManyPending`, `ErrNotFound`, `ErrReleased` (a `Claim` of a releasing
-  file), `ErrScope`, `ErrBadKey`, `ErrBackend`, `ErrLink`, `ErrLinkSecret`,
+  file), `ErrScope`, `ErrBadScope`, `ErrBadKey`, `ErrBackend`, `ErrLink`, `ErrLinkSecret`,
   `ErrBadSubject`, `ErrNoInUse`, `ErrAlreadyRunning`. `ErrScope` and `ErrLink`
   answer as not found.
 
@@ -177,7 +229,8 @@ _ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
   records the opening. `ValidFor(d)` shortens a link (never past
   `link_ttl`). `Link.ID` is random per link; write it in that record.
   `Link`'s errors: `ErrBadSubject` (empty subject), `ErrLinkSecret`,
-  `ErrNotFound`, `ErrBadKey`, `ErrScope` (with `LinkScope`), `ErrBackend`.
+  `ErrNotFound`, `ErrBadKey`, `ErrScope` and
+  `ErrBadScope` (with `LinkScope`), `ErrBackend`.
   `ServeLink` answers everything wrong with the link or its file as
   `ErrLink` (not found), and doesn't say which.
 - Rotate the secret: move it to `link_secret_previous`, set a new one, drop
@@ -213,7 +266,9 @@ it. `AssertNoOrphans` checks the store against the index. A new
   (check addresses after resolution and on every redirect, http and https
   only, no proxy, caps on time and bytes).
 - Don't add a key-holding column without adding it to `InUse`.
-- Don't repeat a scope or subject literal; declare it once (above).
+- Don't repeat a scope kind or a subject literal; declare it once (above).
+- Don't check for an empty id yourself and pass `files.Scope{}` instead: that
+  reaches unscoped files. Pass the id to `Of` and answer the error.
 
 ## Working with Gemini (agy)
 

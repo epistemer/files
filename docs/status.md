@@ -244,3 +244,83 @@
   (copies identical, the skill changed with the API, release tags listed).
 - **Next:** update the skill in the same pull request as any public API
   change.
+
+## 2026-12-16: declared scope kinds (amendment A7)
+
+- **Changed** a file's scope from an opaque string to a declared kind and an
+  id (`DeclareScopeKind(...).Of(id)`), so a misspelled kind fails to build
+  instead of quietly matching nothing. Breaking: v0.2.0.
+- **Decided for epistemer (Claude), on his standing rule:** A7's defaults (the
+  name rule, storage unchanged, the id stays a string, no `UnmarshalText`, the
+  zero `Scope` is no scope).
+- **Tested:** declaring, the panics, lookup, the sorted list, JSON, an id with
+  `:`, and unscoped files against `RequireScope`; the existing scope tests
+  now use declared kinds. gofmt, vet, staticcheck and `go test -race` pass.
+- **Waiting on:** a cross-model review, then the `v0.2.0` tag.
+
+## 2026-12-22: the review of declared scope kinds (amendment A8)
+
+- **Reviewed** by Gemini Neon (High), the cross-model review A7 waited for.
+  Its findings on scopes that widen by mistake, on stored scopes and on the
+  missing tests are fixed; each fix has a test that failed before it. The fixes are
+  Claude's, so they need a Gemini look before the merge.
+- **Changed:** `Of` refuses an empty id and the zero kind; `All()` is the kind
+  as a whole; a `Scope` keeps its stored text exactly; `Put` refuses a scope
+  whose kind isn't declared; `ErrBadScope`. The kinds are behind a read-write
+  lock.
+- **Decided for epistemer (Claude), on his standing rule:** A8, above all that
+  an empty id is refused with an error at the call, not a panic.
+- **Not taken:** making the zero `Scope` match nothing in `RequireScope`. A7
+  settled that it means "unscoped"; the interface now warns of unset variables.
+- **Waiting on:** the Gemini look, then the `v0.2.0` tag.
+
+- **Second look** by Neon at those fixes, the same day: `Of` and `All` took a
+  kind read from an older file that nobody declares, so such a scope could
+  match files though `Put` refused it; a refused scope's `Kind()` and `ID()`
+  read like the kind as a whole; the early refusals were tested with a missing
+  file in `Stat` only; and A8 said the zero `Scope` can't come from a mistake,
+  though an unset variable is one. All four are fixed.
+- **Skill** updated for `v0.2.0` after its pull request (#16) merged: declared
+  scope kinds in place of the app's own scope constants.
+
+### Postmortem
+
+1. **An empty id shared files between callers.** *How it got in:* A7 replaced
+   strings with a kind and an id, and gave the kind-wide scope the empty id
+   because that kept v0.1's stored text. The one value that means "nobody
+   supplied an id" became a valid, matchable scope. *Why nothing caught it:*
+   the test asserted the behaviour (`catalog.Of("")` is `"catalog"`), so it
+   read as intended; no test asked what an id that is missing at run time
+   does. *What catches it now:* `TestRefusedScopes` makes every call that
+   takes a scope with each mistaken scope, on unscoped, scoped and kind-wide
+   files.
+2. **An unknown kind became "no scope".** *How it got in:* the zero kind's
+   `Of` returned the zero `Scope` as a harmless default, but the zero `Scope`
+   has a meaning of its own: store unscoped, match unscoped. *Why nothing
+   caught it:* again a test asserted it, and `LookupScopeKind`'s `false` was
+   only tested on its own, never followed into a call. *What catches it now:*
+   the same test, with a looked-up kind that isn't declared.
+3. **A stored scope didn't survive a read.** *How it got in:* `Scope` kept the
+   two halves of the text and joined them again, which loses a trailing `:`,
+   while the check compares the stored text. A7 said stored files keep their
+   scope and was only true of texts A7 itself writes. *Why nothing caught it:*
+   the round-trip test stored its scopes through the new API, so it never saw a
+   text only v0.1 could write. *What catches it now:* `TestStoredScopes`
+   writes ten such texts into the index by hand.
+
+4. **The first fix missed kinds read from a file.** *How it got in:* the fix
+   listed the ways to a bad kind as "zero or unset" and put the check for
+   declared kinds in `Put` alone. *Why nothing caught it:* the new tests built
+   their mistakes from `LookupScopeKind`, never from `file.Scope.Kind()`.
+   *What catches it now:* `TestRefusedScopes` includes both, and makes every
+   call on a missing, a private and a badly named key too.
+5. **The skill said too little about old scopes.** It said `Put` refuses a
+   stored scope whose kind "can't be declared"; it refuses one that *isn't*
+   declared, and one with a colon and no id after it. *How it got in:* the text was written from one
+   example, an invalid name, not from `storable`. *Why nothing caught it:* no
+   check compares a skill's sentences with the code; the cross-model look did.
+   Its examples also dropped errors, which an agent would copy. They check them
+   now.
+
+The pattern in the first four: the tests covered the values the new API makes on
+purpose, not the ones a mistake or an older release makes.

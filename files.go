@@ -13,7 +13,7 @@ type File struct {
 	ContentType string // sniffed from the bytes
 	Size        int64
 	SHA256      string // hex, over the stored bytes
-	Scope       string // opaque; "" if none (D19)
+	Scope       Scope  // a declared kind and an id; zero if none (D19)
 	Private     bool   // A1: served only by ServeLink
 	Created     time.Time
 }

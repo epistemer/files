@@ -24,7 +24,7 @@ type PutOption func(*putOptions)
 type putOptions struct {
 	accept  []string
 	maxSize int64
-	scope   string
+	scope   Scope
 	private *bool
 }
 
@@ -37,8 +37,11 @@ func Accept(types ...string) PutOption {
 // MaxSize lowers max_size for this Put; a larger value is cut to max_size.
 func MaxSize(n int64) PutOption { return func(o *putOptions) { o.maxSize = n } }
 
-// WithScope stores the file under scope s (D19).
-func WithScope(s string) PutOption { return func(o *putOptions) { o.scope = s } }
+// WithScope stores the file under scope s, made with a declared kind's Of or
+// All (D19, A7). Put refuses any other scope with ErrBadScope and stores
+// nothing: one Of or All refused, or one read from a file whose kind this
+// process doesn't declare.
+func WithScope(s Scope) PutOption { return func(o *putOptions) { o.scope = s } }
 
 // Private makes the file served only by ServeLink (A1).
 func Private() PutOption { t := true; return func(o *putOptions) { o.private = &t } }
@@ -53,6 +56,9 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 	var o putOptions
 	for _, fn := range opts {
 		fn(&o)
+	}
+	if !o.scope.storable() {
+		return File{}, ErrBadScope
 	}
 	private := f.privateDefault
 	if o.private != nil {
@@ -89,7 +95,7 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 	now := f.now()
 	// Until it is filled in, a record's Size is what the upload may still
 	// grow to, so uploads in progress count fully against max_pending_bytes.
-	rec := record{State: Pending, StateAt: now, Created: now, Scope: o.scope, Private: private,
+	rec := record{State: Pending, StateAt: now, Created: now, Scope: o.scope.text, Private: private,
 		Name: cleanName(name, ctype), ContentType: ctype, Size: limit}
 	if err := f.write(func(files, pending *bolt.Bucket) error {
 		n := pending.Stats().KeyN
