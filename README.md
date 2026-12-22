@@ -9,5 +9,5 @@ S3-compatible store), `files/wire` (builds the store from config) and
 
 - [docs/guide.md](docs/guide.md): how to use it.
 - [docs/interface.md](docs/interface.md): the contract.
-- [skills/files/SKILL.md](skills/files/SKILL.md): the skill for coding agents.
+- [.claude/skills/files/SKILL.md](.claude/skills/files/SKILL.md): the skill for coding agents (with a copy for agy in `.agents/skills/files/`).
 - [docs/roadmap.md](docs/roadmap.md) and [CHANGELOG.md](CHANGELOG.md).

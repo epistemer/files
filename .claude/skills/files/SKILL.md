@@ -30,9 +30,10 @@ Release tags this skill is written for: `v0.1.1`, `filesschema/v0.1.0`, `s3/v0.1
 - **`InUse` is required.** It answers which of a batch of keys any committed
   record holds. files asks it before every deletion, so a forgotten `Claim`
   loses nothing. It must cover **every column that holds a file key**; one it
-  forgets makes live files look unused. `WithoutInUse()` opts out (nothing
-  pending is ever deleted).
-- **`Release` queues a deletion**: it asks `InUse`, and the sweeper deletes
+  forgets makes live files look unused. `WithoutInUse()` opts out: pending
+  files are then never swept, and `Release` deletes without asking (logged
+  at start).
+- **`Release` queues a deletion**: with `InUse` it asks it, and the sweeper deletes
   after `release_grace` (1 minute), asking again first.
 - **One process.** The index is bbolt; files isn't for several processes.
 - **Private files are served only through links** (A1). `Serve` answers
@@ -175,8 +176,10 @@ _ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
 - `Link` reads the index only, so call it inside the transaction that
   records the opening. `ValidFor(d)` shortens a link (never past
   `link_ttl`). `Link.ID` is random per link; write it in that record.
-  Errors: `ErrBadSubject` (empty subject), `ErrLinkSecret`; `ServeLink`
-  answers every other refusal as `ErrLink` (not found).
+  `Link`'s errors: `ErrBadSubject` (empty subject), `ErrLinkSecret`,
+  `ErrNotFound`, `ErrBadKey`, `ErrScope` (with `LinkScope`), `ErrBackend`.
+  `ServeLink` answers everything wrong with the link or its file as
+  `ErrLink` (not found), and doesn't say which.
 - Rotate the secret: move it to `link_secret_previous`, set a new one, drop
   the previous after `link_ttl`. A link can't be withdrawn one at a time.
 
@@ -224,7 +227,10 @@ brief.
 
 This file lives in files's repository at `.claude/skills/files/SKILL.md`
 (https://github.com/epistemer/files), with an identical copy for agy at
-`.agents/skills/files/SKILL.md`. When the public API changes, update this file
-in the same pull request, bump the "Written for" line, and copy it over the
-`.agents` copy; CI fails when the copies differ. Apps vendor
+`.agents/skills/files/SKILL.md`. When the exported API changes, update this file
+in the same pull request and copy it over the `.agents` copy. When you
+prepare a release, bump the "Written for" line and add the new tag to the
+line "Release tags this skill is written for:". CI (neozp's
+`tools/agents/check`) fails when the copies differ, when the API changed but
+this file didn't, and when a release or a pushed tag isn't on that line. Apps vendor
 it with neozp's `tools/skills/sync`.
