@@ -16,7 +16,7 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
   `kind:id`, or `kind` for `All()`, and any other text v0.1 stored reads back
   exactly as it was.
 - A scope made by mistake reaches no file (amendment A8). `Of` with an empty
-  id, or on a kind `LookupScopeKind` didn't find, gives a scope every call
+  id, or on a kind that isn't declared, gives a scope every call
   refuses with the new `ErrBadScope` (`errors.files.bad_scope`), and
   `ServeLink` with `ErrLink`; for a kind as a whole, call `All()`. `Put`
   refuses a scope whose kind isn't declared.

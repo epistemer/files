@@ -107,10 +107,24 @@ func TestDeclareScopeKindBounds(t *testing.T) {
 }
 
 // refusals are the scopes an app gets by mistake: an id that is missing at
-// run time, and a kind looked up by a name nobody declared.
-func refusals() map[string]files.Scope {
+// run time, a kind looked up by a name nobody declared, and a kind read from
+// an older file.
+func refusals(t *testing.T) map[string]files.Scope {
 	unknown, _ := files.LookupScopeKind("merchants")
+	kindOf := func(text string) files.ScopeKind {
+		f, file := storedWith(t, text)
+		got, err := f.Stat(ctx, file.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Scope.Kind()
+	}
+	legacy, invalid := kindOf("legacy:4"), kindOf("Tenant:4")
 	return map[string]files.Scope{
+		"a stored kind":        legacy.Of("5"),
+		"a stored kind, all":   legacy.All(),
+		"an invalid kind":      invalid.Of("5"),
+		"an invalid kind, all": invalid.All(),
 		"an empty id":          merchant.Of(""),
 		"an unknown kind":      unknown.Of("4"),
 		"an unknown kind, all": unknown.All(),
@@ -140,14 +154,31 @@ func calls(t *testing.T, f *files.Files, file files.File, s files.Scope) map[str
 	return out
 }
 
+// before makes every call but ServeLink, which first needs a link, with s on
+// a key that may name no file.
+func before(f *files.Files, key string, s files.Scope) map[string]error {
+	_, _, open := f.Open(ctx, key, files.RequireScope(s))
+	_, stat := f.Stat(ctx, key, files.RequireScope(s))
+	_, link := f.Link(ctx, key, "staff:1", files.LinkScope(s))
+	return map[string]error{
+		"Open": open, "Stat": stat, "Link": link,
+		"Serve":   f.Serve(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), key, files.ServeScope(s)),
+		"Claim":   f.Claim(ctx, []string{key}, files.RequireScope(s)),
+		"Release": f.Release(ctx, []string{key}, files.RequireScope(s)),
+	}
+}
+
 // A refused scope isn't the zero Scope, stores nothing and reaches no file:
 // not an unscoped one, not the kind's own, not one stored with the same
 // mistake.
 func TestRefusedScopes(t *testing.T) {
-	for name, s := range refusals() {
+	for name, s := range refusals(t) {
 		f := filestest.New(t)
 		if s.IsZero() || s == (files.Scope{}) || s == merchant.All() {
 			t.Errorf("%s: %q passes for another scope", name, s)
+		}
+		if !s.Kind().IsZero() || s.ID() != "" || !strings.HasPrefix(s.String(), "refused scope ") {
+			t.Errorf("%s: kind %q, id %q, text %q", name, s.Kind(), s.ID(), s)
 		}
 		if b, err := json.Marshal(s); err == nil {
 			t.Errorf("%s: encoded as %s", name, b)
@@ -176,9 +207,18 @@ func TestRefusedScopes(t *testing.T) {
 				t.Errorf("%s: the file of %s is %v after the refused calls", name, what, got)
 			}
 		}
-		// A key nobody stored gets the same answer, so it says nothing.
-		if _, err := f.Stat(ctx, strings.Repeat("0", files.KeyLen), files.RequireScope(s)); !errors.Is(err, files.ErrBadScope) {
-			t.Errorf("%s: Stat of a missing file: %v", name, err)
+		// Every call gives that answer before it looks for the file, so it
+		// says nothing of a key nobody stored, one that isn't a key, or a
+		// private file.
+		private := put(t, f, "d.png", png, files.Private())
+		for what, key := range map[string]string{
+			"missing": strings.Repeat("0", files.KeyLen), "not a key": "../x", "private": private.Key,
+		} {
+			for call, err := range before(f, key, s) {
+				if !errors.Is(err, files.ErrBadScope) {
+					t.Errorf("%s: %s of a key that is %s: %v", name, call, what, err)
+				}
+			}
 		}
 	}
 }

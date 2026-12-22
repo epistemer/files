@@ -257,8 +257,15 @@
 - **Decided for epistemer (Claude), on his standing rule:** A8, above all that
   an empty id is refused with an error at the call, not a panic.
 - **Not taken:** making the zero `Scope` match nothing in `RequireScope`. A7
-  settled that it means "unscoped", and no mistake produces it any more.
+  settled that it means "unscoped"; the interface now warns of unset variables.
 - **Waiting on:** the Gemini look, then the `v0.2.0` tag.
+
+- **Second look** by Neon at those fixes, the same day: `Of` and `All` took a
+  kind read from an older file that nobody declares, so such a scope could
+  match files though `Put` refused it; a refused scope's `Kind()` and `ID()`
+  read like the kind as a whole; the early refusals were tested with a missing
+  file in `Stat` only; and A8 said the zero `Scope` can't come from a mistake,
+  though an unset variable is one. All four are fixed.
 
 ### Postmortem
 
@@ -285,5 +292,12 @@
    text only v0.1 could write. *What catches it now:* `TestStoredScopes`
    writes ten such texts into the index by hand.
 
-The pattern in all three: the tests covered the values the new API makes on
+4. **The first fix missed kinds read from a file.** *How it got in:* the fix
+   listed the ways to a bad kind as "zero or unset" and put the check for
+   declared kinds in `Put` alone. *Why nothing caught it:* the new tests built
+   their mistakes from `LookupScopeKind`, never from `file.Scope.Kind()`.
+   *What catches it now:* `TestRefusedScopes` includes both, and makes every
+   call on a missing, a private and a badly named key too.
+
+The pattern in all of them: the tests covered the values the new API makes on
 purpose, not the ones a mistake or an older release makes.

@@ -769,7 +769,7 @@ type ScopeKind struct{ /* unexported name */ }
 func DeclareScopeKind(name string) ScopeKind  // panics on a bad or repeated name
 func ScopeKinds() []ScopeKind                 // every declared kind, sorted
 func LookupScopeKind(name string) (ScopeKind, bool)
-func (k ScopeKind) Of(id string) Scope        // refuses an empty id, and the zero kind (A8)
+func (k ScopeKind) Of(id string) Scope        // refuses an empty id, and a kind not declared (A8)
 func (k ScopeKind) All() Scope                // the kind as a whole (A8)
 func (k ScopeKind) Name() string; String() string; IsZero() bool
 
@@ -808,18 +808,21 @@ whole and no longer matched its own file. Decided for epistemer (Claude), on
 his standing rule to take the default and list it:
 
 ```go
-func (k ScopeKind) Of(id string) Scope // an empty id, or the zero kind: a refused scope
+func (k ScopeKind) Of(id string) Scope // an empty id, or a kind not declared: a refused scope
 func (k ScopeKind) All() Scope         // the kind as a whole, stored as "kind"
 var ErrBadScope                        // errors.files.bad_scope, Invalid
 ```
 
-- **`Of` refuses an empty id and the zero kind.** It doesn't panic, since an
+- **`Of` refuses an empty id and a kind this process doesn't declare:** the
+  zero kind, or one an older file's `Scope.Kind()` gives. `All` refuses the
+  same kinds. It doesn't panic, since an
   id comes from a request: it returns a refused `Scope`, which is never zero
   and equals no scope of a file. `Put` with one stores nothing, and `Open`,
   `Stat`, `Claim`, `Release`, `Serve` and `Link` fail, all with `ErrBadScope`,
   before they look for the file, so the answer doesn't say whether there is
   one. `ServeLink` answers `ErrLink`, as for everything else (§6.1).
-  `MarshalText` of one is `ErrBadScope`.
+  `MarshalText` of one is `ErrBadScope`, its `Kind()` is zero and its `ID()`
+  empty, so it can't be read as the kind as a whole.
 - **`All()` is the kind as a whole,** what `Of("")` meant: a kind with one
   scope only, such as a catalog. The stored text is the same, `"kind"`. It
   isn't a wildcard: `All()` doesn't match the files of `Of("4")`.
@@ -835,4 +838,6 @@ var ErrBadScope                        // errors.files.bad_scope, Invalid
   or with the scope read from the file, and a new file needs a declared kind.
 - **The zero `Scope` is unchanged:** `files.Scope{}` written out still means
   no scope, and `RequireScope(files.Scope{})` still matches only unscoped
-  files. It now only comes from writing it, or from an unscoped file.
+  files. No `Of` or `All` produces it, but a `files.Scope` variable or field
+  nobody set is one: it stores a file unscoped and matches unscoped files, so
+  build a scope where it is used, with `Of`, instead of filling it in later.

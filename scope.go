@@ -74,21 +74,26 @@ func LookupScopeKind(name string) (ScopeKind, bool) {
 }
 
 // Of is the scope of this kind with that id. It refuses an empty id, and any
-// id of the zero ScopeKind (LookupScopeKind's for a name not declared): the
-// Scope it then returns matches no file, and every call given it fails with
-// ErrBadScope. An id is often read at run time, from a URL or the signed-in
+// id of a kind this process doesn't declare: the zero ScopeKind
+// (LookupScopeKind's for an unknown name), or one read from an older file's
+// Scope.Kind. The Scope it then returns matches no file, and every call given
+// it fails with ErrBadScope. An id is often read at run time, from a URL or the signed-in
 // user, and one that is missing must not reach another caller's files. For
 // the kind as a whole, call All.
 func (k ScopeKind) Of(id string) Scope {
-	return Scope{text: k.name + ":" + id, refused: k.name == "" || id == ""}
+	return Scope{text: k.name + ":" + id, refused: !k.declared() || id == ""}
 }
 
 // All is the scope of the kind as a whole: for a kind with one scope only,
 // such as a catalog, or a file that belongs to every one of the kind. It is
 // a scope of its own, not a wildcard: it doesn't match the files of
-// Of("4"), nor does Of("4") match its files. The zero ScopeKind's All is
-// refused, as its Of is.
-func (k ScopeKind) All() Scope { return Scope{text: k.name, refused: k.name == ""} }
+// Of("4"), nor does Of("4") match its files. It refuses a kind Of refuses.
+func (k ScopeKind) All() Scope { return Scope{text: k.name, refused: !k.declared()} }
+
+func (k ScopeKind) declared() bool {
+	_, ok := LookupScopeKind(k.name)
+	return ok
+}
 
 // Name is the kind's name as the store keeps it.
 func (k ScopeKind) Name() string { return k.name }
@@ -100,14 +105,21 @@ func (k ScopeKind) IsZero() bool { return k.name == "" }
 
 // Kind is the scope's kind. A File read from the store can hold a kind this
 // process doesn't declare (one an older release wrote, say); Kind still
-// gives its name.
+// gives its name, and its Of and All are refused. A refused scope has the
+// zero ScopeKind.
 func (s Scope) Kind() ScopeKind {
+	if s.refused {
+		return ScopeKind{}
+	}
 	kind, _, _ := strings.Cut(s.text, ":")
 	return ScopeKind{kind}
 }
 
-// ID is the scope's id within its kind; "" if it has none.
+// ID is the scope's id within its kind; "" if it has none or is refused.
 func (s Scope) ID() string {
+	if s.refused {
+		return ""
+	}
 	_, id, _ := strings.Cut(s.text, ":")
 	return id
 }
@@ -146,8 +158,8 @@ func (s Scope) storable() bool {
 	if s.refused {
 		return false
 	}
-	k, ok := LookupScopeKind(s.Kind().name)
-	return ok && (s == k.All() || s == k.Of(s.ID()))
+	k := s.Kind() // Of and All refuse one that isn't declared
+	return s == k.All() || s == k.Of(s.ID())
 }
 
 // scopeCheck is what RequireScope, ServeScope and LinkScope ask of a file.
