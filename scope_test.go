@@ -220,6 +220,46 @@ func TestRefusedScopes(t *testing.T) {
 				}
 			}
 		}
+		// With no keys at all, too.
+		if err := f.Claim(ctx, nil, files.RequireScope(s)); !errors.Is(err, files.ErrBadScope) {
+			t.Errorf("%s: Claim of no keys: %v", name, err)
+		}
+		if err := f.Release(ctx, nil, files.RequireScope(s)); !errors.Is(err, files.ErrBadScope) {
+			t.Errorf("%s: Release of no keys: %v", name, err)
+		}
+	}
+}
+
+// A scope made from an older file's kind doesn't reach even a file stored
+// with exactly that text; only the scope read from the file does.
+func TestRefusedScopesMissTheirOwnText(t *testing.T) {
+	for text, scope := range map[string]func(files.ScopeKind) files.Scope{
+		"legacy:5": func(k files.ScopeKind) files.Scope { return k.Of("5") },
+		"legacy":   files.ScopeKind.All,
+		"Tenant:5": func(k files.ScopeKind) files.Scope { return k.Of("5") },
+		"Tenant":   files.ScopeKind.All,
+	} {
+		f, file := storedWith(t, text)
+		got, err := f.Stat(ctx, file.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := scope(got.Scope.Kind())
+		if s == got.Scope {
+			t.Errorf("%q: the scope made from the kind equals the stored one", text)
+		}
+		for call, err := range calls(t, f, got, s) {
+			want := files.ErrBadScope
+			if call == "ServeLink" {
+				want = files.ErrLink
+			}
+			if !errors.Is(err, want) {
+				t.Errorf("%q: %s: %v, want %v", text, call, err, want)
+			}
+		}
+		if _, err := f.Stat(ctx, file.Key, files.RequireScope(got.Scope)); err != nil {
+			t.Errorf("%q: the stored scope: %v", text, err)
+		}
 	}
 }
 

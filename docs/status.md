@@ -314,6 +314,13 @@
    their mistakes from `LookupScopeKind`, never from `file.Scope.Kind()`.
    *What catches it now:* `TestRefusedScopes` includes both, and makes every
    call on a missing, a private and a badly named key too.
+5. **The skill said too little about old scopes.** It said `Put` refuses a
+   stored scope whose kind "can't be declared"; it refuses one that *isn't*
+   declared, or has an empty id. *How it got in:* the text was written from one
+   example, an invalid name, not from `storable`. *Why nothing caught it:* no
+   check compares a skill's sentences with the code; the cross-model look did.
+   Its examples also dropped errors, which an agent would copy. They check them
+   now.
 
-The pattern in all of them: the tests covered the values the new API makes on
+The pattern in the first four: the tests covered the values the new API makes on
 purpose, not the ones a mistake or an older release makes.

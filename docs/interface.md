@@ -770,7 +770,7 @@ func DeclareScopeKind(name string) ScopeKind  // panics on a bad or repeated nam
 func ScopeKinds() []ScopeKind                 // every declared kind, sorted
 func LookupScopeKind(name string) (ScopeKind, bool)
 func (k ScopeKind) Of(id string) Scope        // refuses an empty id, and a kind not declared (A8)
-func (k ScopeKind) All() Scope                // the kind as a whole (A8)
+func (k ScopeKind) All() Scope                // the kind as a whole; refuses a kind not declared (A8)
 func (k ScopeKind) Name() string; String() string; IsZero() bool
 
 type Scope struct{ /* the stored text (A8) */ }

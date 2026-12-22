@@ -7,8 +7,9 @@ description: How to use files (github.com/epistemer/files), neozp's file storage
 
 Written for **files v0.2.0**, with `s3/v0.1.0`, `wire/v0.1.0` and
 `filesschema/v0.1.0`, cfgx `v0.5.0`, errors `v0.2.0` and bbolt. v0.2.0 is
-breaking: a scope is a declared kind and an id, not a string (A7, A8). Look at the version in the app's `go.mod`; if
-it's newer, read the repo's `CHANGELOG.md`. The source is
+breaking: a scope is a declared kind and an id, not a string (A7, A8), so the
+scope examples here don't compile on v0.1. Look at the version in the app's
+`go.mod`; if it's newer, read the repo's `CHANGELOG.md`. The source is
 https://github.com/epistemer/files; `docs/interface.md` is the full contract
 (locked 2026-12-11, amendments A1–A8 in §12) and `docs/guide.md` has
 task-oriented examples. Load the `cfgx` and `errors` skills too.
@@ -47,10 +48,19 @@ Release tags this skill is written for: `v0.1.1`, `v0.2.0`, `filesschema/v0.1.0`
 var Files = filesschema.Group(filesschema.Local(), filesschema.S3())
 
 // main
-store, err := wire.NewStore(ctx, cfg, logger)       // files.backend: local | s3, required
+store, err := wire.NewStore(ctx, cfg, logger) // files.backend: local | s3, required
+if err != nil {
+	return err
+}
 index, err := bolt.Open(cfg.FilesIndex(), 0o600, nil)
+if err != nil {
+	return err
+}
 fs, err := files.New(store, index, cfg, app.FilesInUse, files.WithPrivateDefault())
-go fs.Run(ctx)                                       // the sweeper
+if err != nil {
+	return err
+}
+go func() { errc <- fs.Run(ctx) }() // the sweeper
 ```
 
 - `files/wire`, `files/s3` and `filesschema` are **nested modules**; the root
@@ -60,14 +70,15 @@ go fs.Run(ctx)                                       // the sweeper
   `files.BackendS3`): compare with those, never with `"s3"`.
 - Options: `WithLogger(l)`, `WithRecorder(func(files.Event))` (each state
   change: `Key`, `State`, `Cause`, `Time`), `WithClock(c)` for tests,
-  `WithoutInUse()`. Instead of `go fs.Run(ctx)`, a jobs task may call
+  `WithoutInUse()`. Instead of `fs.Run`, a jobs task may call
   `fs.Sweep(ctx)` on a schedule; `Run` twice is `ErrAlreadyRunning`.
 - Settings (`files.*`): `backend`, `max_size` (20 MiB), `pending_ttl` (15m),
   `release_grace` (1m), `max_pending_files` (1000), `max_pending_bytes`
   (1 GiB), `index` (`files-index.db`), `link_ttl` (5m), `link_secret` and
   `link_secret_previous` (32 bytes or more), `local.dir` (`files`), and
   `s3.endpoint`, `s3.bucket`, `s3.region`, `s3.access_key`, `s3.secret_key`,
-  `s3.path_style`.
+  `s3.path_style`. filesschema pins the getters' names (`FilesPendingTTL`,
+  `FilesLinkTTL`), so they don't depend on the app's initialisms.
 - Each getter is read at every call, so a changed `link_secret` or
   `link_ttl` applies without a restart; a secret under 32 bytes counts as
   unset (logged, fails closed).
@@ -86,7 +97,7 @@ A scope is a declared kind and an id; a link's `subject` is still a plain
 string, so the app builds it in one place:
 
 ```go
-// package app
+// package app, next to the records that hold the keys
 var (
 	AvatarFiles  = files.DeclareScopeKind("avatar") // one per kind of thing that owns files
 	CatalogFiles = files.DeclareScopeKind("catalog")
@@ -95,9 +106,10 @@ var (
 // the only place "staff:" appears; Link and ServeLink both call it
 func StaffSubject(id int64) string { return "staff:" + strconv.FormatInt(id, 10) }
 
-f, err := fs.PutHeader(ctx, h, files.Accept("image/*"), files.Public(), files.WithScope(AvatarFiles.Of(userID)))
-err = fs.Serve(w, r, key, files.ServeScope(AvatarFiles.Of(userID)))
-f, err = fs.PutHeader(ctx, h, files.WithScope(CatalogFiles.All())) // belongs to the kind as a whole
+// the options that take a scope
+files.WithScope(AvatarFiles.Of(userID))  // Put, PutHeader: this user's file
+files.ServeScope(AvatarFiles.Of(userID)) // Serve, ServeLink: refuse any other
+files.WithScope(CatalogFiles.All())      // a file of the kind as a whole
 ```
 
 - `DeclareScopeKind` panics on a bad name (a-z first, then a-z, 0-9, `.`, `_`,
@@ -111,10 +123,13 @@ f, err = fs.PutHeader(ctx, h, files.WithScope(CatalogFiles.All())) // belongs to
 - `files.Scope{}` is no scope: `WithScope` stores the file unscoped and
   `RequireScope` matches **every unscoped file**. A `Scope` variable or field
   nobody set is one, so build the scope in the call, with `Of`.
-- `file.Scope` gives `Kind()`, `ID()`, `IsZero()` and `String()`. The index
+- `file.Scope` gives `Kind()`, `ID()`, `IsZero()`, `String()` and
+  `MarshalText`. There is no `UnmarshalText`: take an id from a request, never
+  a scope, and make the scope with `Of`. The index
   keeps the text `kind:id`, so files stored by v0.1 as `"avatar:4"` are
-  `AvatarFiles.Of("4")`. An older text whose kind can't be declared still
-  matches `RequireScope(file.Scope)`, but `Put` won't store it again.
+  `AvatarFiles.Of("4")`. An older text whose kind this process doesn't
+  declare, or whose id is empty, still matches `RequireScope(file.Scope)`, but
+  `Put` refuses it with `ErrBadScope`.
 - `ScopeKinds()` lists the declared kinds. Kind names are stored: treat them
   as permanent.
 - Use the framework's typed values where they exist: `files.Err*` with
@@ -133,9 +148,16 @@ f, err = fs.PutHeader(ctx, h, files.WithScope(CatalogFiles.All())) // belongs to
 
 ```go
 f, err := fs.PutHeader(ctx, h, files.Accept("image/*"), files.Public(), files.WithScope(AvatarFiles.Of(userID)))
-err = db.SaveAvatar(ctx, user, f.Key)    // commit within pending_ttl of Put
-_ = fs.Claim(ctx, []string{f.Key})
-_ = fs.Release(ctx, []string{oldKey})   // after the record without it commits
+if err != nil {
+	return err
+}
+if err := db.SaveAvatar(ctx, user, f.Key); err != nil { // commit within pending_ttl of Put
+	return err // the sweeper removes the file
+}
+_ = fs.Claim(ctx, []string{f.Key}) // best effort: InUse finds the record
+if oldKey != "" {
+	_ = fs.Release(ctx, []string{oldKey}) // after the record without it commits
+}
 ```
 
 - `Accept("image/*")` is raster images only; SVG must be named.
