@@ -9,8 +9,8 @@
   Chrome shows it, it is made of letters from Unicode's Arabic block, so a
   name written right to left is still downloaded.
 - **How it got in:** each test that needed text in another script wrote some
-  by hand, and nothing looked for it. neozp's `tools/agents/check` gets that
-  check once every package is clean.
+  by hand, and nothing looked for it. neozp's `tools/agents/check` has that
+  check now.
 - No change to the exported API.
 
 ## 2026-11-24
