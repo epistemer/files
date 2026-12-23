@@ -30,7 +30,7 @@ func TestCleanName(t *testing.T) {
 }
 
 func TestCleanNameCut(t *testing.T) {
-	long := strings.Repeat("é", 200) + ".pdf" // 400 bytes of stem
+	long := strings.Repeat("\u00e9", 200) + ".pdf" // 400 bytes of stem
 	got := cleanName(long, "")
 	if len(got) > MaxNameLen || !utf8.ValidString(got) || !strings.HasSuffix(got, ".pdf") {
 		t.Fatalf("cut name: %d bytes, valid %v, %q", len(got), utf8.ValidString(got), got[len(got)-8:])

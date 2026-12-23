@@ -146,7 +146,7 @@ func TestOps(t *testing.T) {
 			body := make([]byte, 100_000)
 			rand.Read(body)
 			// A 300-rune name, two bytes to a rune: metadata must carry it (the index can be rebuilt from it).
-			name := strings.Repeat("éèê", 100) + ".pdf" // 604 bytes: past the brief's 255-byte cap, to see each client's limit
+			name := strings.Repeat("\u00e9\u00e8\u00ea", 100) + ".pdf" // 604 bytes: past the brief's 255-byte cap, to see each client's limit
 			if os.Getenv("LONG_NAME") == "" {
 				name = strings.ToValidUTF8(name[:250], "") + ".pdf" // the cap (D8): what the package would store
 			}

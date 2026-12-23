@@ -5,7 +5,7 @@
 - **Asked by you:** no Arabic letter in the code, and the English written
   beside one goes with it (2026-12-22).
 - **Landed:** five lines in five tests, two of them in spikes. A file's name
-  in another script is `é` and its like where only the bytes matter. Where
+  in another script is `\u00e9` and its like where only the bytes matter. Where
   Chrome shows it, it is made of letters from Unicode's Arabic block, so a
   name written right to left is still downloaded.
 - **How it got in:** each test that needed text in another script wrote some
