@@ -156,7 +156,7 @@ func TestBadCredential(t *testing.T) {
 func TestNameRoundTrip(t *testing.T) {
 	s, _, _ := fake(t)
 	ctx := context.Background()
-	name := `résumé "één" 100% ok + plus.pdf`
+	name := "r\u00e9sum\u00e9 \"\u00e9\u00e9n\" 100% ok + plus.pdf"
 	name += strings.Repeat("x", 255-len(name))
 	if len(name) != 255 {
 		t.Fatalf("name is %d bytes", len(name))

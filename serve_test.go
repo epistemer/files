@@ -133,10 +133,10 @@ func TestServeHeaders(t *testing.T) {
 func TestServeNames(t *testing.T) {
 	f := filestest.New(t)
 	for name, want := range map[string]string{
-		"report.pdf":    `attachment; filename="report.pdf"`,
-		"résumé.png":    `inline; filename="r_sum_.png"; filename*=UTF-8''r%C3%A9sum%C3%A9.png`,
-		`a "b";c.png`:   `inline; filename="a _b_;c.png"; filename*=UTF-8''a%20%22b%22%3Bc.png`,
-		"100% done.png": `inline; filename="100_ done.png"; filename*=UTF-8''100%25%20done.png`,
+		"report.pdf":           `attachment; filename="report.pdf"`,
+		"r\u00e9sum\u00e9.png": `inline; filename="r_sum_.png"; filename*=UTF-8''r%C3%A9sum%C3%A9.png`,
+		`a "b";c.png`:          `inline; filename="a _b_;c.png"; filename*=UTF-8''a%20%22b%22%3Bc.png`,
+		"100% done.png":        `inline; filename="100_ done.png"; filename*=UTF-8''100%25%20done.png`,
 	} {
 		data := png
 		if strings.HasSuffix(name, ".pdf") {
