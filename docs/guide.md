@@ -57,8 +57,8 @@ func (a *App) FilesInUse(ctx context.Context, keys []string) (map[string]bool, e
 	held := map[string]bool{}
 	for _, q := range []string{
 		`SELECT avatar_key FROM users WHERE avatar_key = ANY($1)`,
-		`SELECT file_key FROM ticket_attachments WHERE file_key = ANY($1)`,
-		`SELECT logo_key FROM merchants WHERE logo_key = ANY($1)`,
+		`SELECT file_key FROM order_documents WHERE file_key = ANY($1)`,
+		`SELECT image_key FROM products WHERE image_key = ANY($1)`,
 	} {
 		rows, err := a.db.Query(ctx, q, keys)
 		if err != nil {
@@ -160,16 +160,16 @@ domain for PDFs people upload:
 return h.files.Serve(w, r, key, files.Inline(append(files.DefaultInline(), "application/pdf")...))
 ```
 
-A **private** file (a contract, an ID document, a ticket attachment) is never
+A **private** file (a contract, an invoice, an order's document) is never
 served by `Serve`. The app checks who may open it, records the opening in
 its own transaction, makes a link for that person and redirects:
 
 ```go
-// GET /tickets/{id}/files/{key}
+// GET /orders/{id}/files/{key}
 var l files.Link
-err := h.db.InTx(ctx, func(tx port.Tx) error {
-	if err := h.support.OpenAttachment(ctx, tx, actor, id, key); err != nil {
-		return err // checks the role and that the key belongs to the ticket; audits
+err := h.db.InTx(ctx, func(tx pgx.Tx) error {
+	if err := h.orders.OpenDocument(ctx, tx, actor, id, key); err != nil {
+		return err // checks the role and that the key belongs to the order; audits
 	}
 	var err error
 	l, err = h.files.Link(ctx, key, "staff:"+actor.ID)

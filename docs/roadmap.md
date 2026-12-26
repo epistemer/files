@@ -7,7 +7,7 @@ Second of the three new packages (neozp decision D5), after message delivery.
 
 - Confab's `internal/confab/files.go` (90 lines), and the cleanup every save does when it stores a file and the record then fails to commit.
 - ui's uploads (`ui/forms/files`, ui ADR 0012), which carry stored files by key but store nothing.
-- zp's file storage, read as a record of needs: local disk and S3, files from a path, bytes, an upload or a URL, and forced downloads for some content types.
+- What an app that stores uploads needs: local disk and S3, files from a path, bytes, an upload or a URL, and forced downloads for some content types.
 
 ## M0: the brief
 

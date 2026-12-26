@@ -41,9 +41,8 @@
 
 ## 2026-12-01
 
-- Wrote [brief.md](brief.md) (M0.1): the record of needs (zp's file
-  system, Confab's `files.go` and its four store-then-save sequences, ui's
-  uploads), the idea, decisions D1–D17, a sketch of the model, the
+- Wrote [brief.md](brief.md) (M0.1): the record of needs (Confab's
+  `files.go` and its four store-then-save sequences, ui's uploads), the idea, decisions D1–D17, a sketch of the model, the
   pending/claim/sweep design, serving, configuration, tests, out-of-scope,
   twelve open questions (§11) with defaults, and four spikes (§12).
 - Decided for epistemer (Claude, overturnable before the lock): D3 keys,
@@ -98,10 +97,9 @@
 
 ## 2026-12-11: amendment A1, private files, and the lock
 
-- **Why:** ZaynPay, the first real app, keeps identity photos, receipts,
-  proofs and ticket attachments that only their uploader and named roles may
-  open, through expiring addresses, with each staff opening recorded (its
-  FN-10). neozp D18 locks this interface once it covers that.
+- **Why:** an app may keep private documents that only their uploader and
+  named roles may open, through expiring addresses, with each staff opening
+  recorded. neozp D18 locks this interface once it covers that.
 - **Landed:** amendment A1 in [interface.md](interface.md) §6.1 and §12:
   private files (`Private`, `Public`, `WithPrivateDefault`), and `Link` and
   `ServeLink`: a signed link bound to who opens it, expiring after
