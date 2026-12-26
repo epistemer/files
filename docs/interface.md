@@ -343,22 +343,22 @@ func (f *Files) ServeLink(w http.ResponseWriter, r *http.Request, token, subject
   private file is never served by `Serve`, so a route that is handed a
   private key still shows nothing private.
 
-An app's two routes read (ZaynPay's ticket attachment):
+An app's two routes read (a toy shop's order document):
 
 ```go
-// GET /tickets/{id}/files/{key}: the app's rules, then a link
-func (h *Tickets) Attachment(w http.ResponseWriter, r *http.Request) error {
+// GET /orders/{id}/files/{key}: the app's rules, then a link
+func (h *Orders) Document(w http.ResponseWriter, r *http.Request) error {
 	actor := session.Actor(r)
-	id, key := ticketID(r), r.PathValue("key")
+	id, key := orderID(r), r.PathValue("key")
 	var l files.Link
-	err := h.db.InTx(r.Context(), func(tx port.Tx) error {
-		// checks the role and that key is an attachment of ticket id, and
+	err := h.db.InTx(r.Context(), func(tx pgx.Tx) error {
+		// checks the role and that key is a document of order id, and
 		// audits the opening
-		if err := h.support.OpenAttachment(r.Context(), tx, actor, id, key); err != nil {
+		if err := h.orders.OpenDocument(r.Context(), tx, actor, id, key); err != nil {
 			return err
 		}
 		var err error
-		l, err = h.files.Link(r.Context(), key, subject(actor)) // "staff:12", "merchant:40"
+		l, err = h.files.Link(r.Context(), key, subject(actor)) // "staff:12", "customer:40"
 		return err
 	})
 	if err != nil {
@@ -543,10 +543,9 @@ Each has a default; an unanswered one takes it.
 
 ### A1. Private files (2026-12-11, neozp D18)
 
-ZaynPay keeps identity photos, receipts, proofs and ticket attachments
-(its FN-10): each may be opened only by its uploader and by roles the app
-names, through an address that can't be guessed and expires, and each
-opening by staff is recorded. Before A1 `Serve` checked no one and signed
+An app may keep private documents: each may be opened only by its uploader
+and by roles the app names, through an address that can't be guessed and
+expires, and each opening by staff is recorded. Before A1 `Serve` checked no one and signed
 downloads were only reserved. A1 adds, without changing anything already
 drafted: `File.Private`, `WithPrivateDefault`, `Private()` and `Public()`
 (§4), `Meta.Private` and how `Rebuild` treats a missing flag (§5), the method
@@ -563,9 +562,9 @@ Decided by Claude under neozp D19 (additive), each overturnable by epistemer:
 2. **A link is bound to a subject, which is required and not in the token.**
    A link copied into a chat or a log opens nothing for anyone else, and the
    address shows no name or role.
-3. **The record of an opening is the app's** (§6.1): ZaynPay's
-   `merchant.Photos` and `support.OpenAttachment` already write it in the
-   business transaction, which files' bbolt index can't join. No hook in
+3. **The record of an opening is the app's** (§6.1): a function
+   such as the shop's `orders.OpenDocument` writes it in the business
+   transaction, which files' bbolt index can't join. No hook in
    files; the app makes the link inside that transaction.
 4. **A link stays good until it expires,** for every range request, rather
    than once: a PDF or video viewer asks many times. `link_ttl` is 5

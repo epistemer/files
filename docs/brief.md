@@ -5,7 +5,7 @@
 > **epistemer** were made by epistemer. Decisions marked **(Claude)** were
 > settled while writing this brief and can be overturned before the
 > interface is locked. Open questions (§11) each have a default, which an
-> unanswered one takes. zp appears only as counts and shapes.
+> unanswered one takes.
 >
 > Revised on 2026-12-01 after [review 0001](reviews/0001-brief.md) (Gemini 4
 > Carbon (High)). Its eight findings are answered in §§3–13, and the
@@ -31,27 +31,19 @@ This is neozp's tenth package. The module path is
 3. Write the design records from this brief: ADR 0001 from §§1–3,
    `docs/interface.md` from §§4–9 for epistemer to lock after the spikes
    (§12), and keep [roadmap.md](roadmap.md) current.
-4. zp is private and read-only. Keep its business and its providers' names
-   out of this repository. The examples use Confab or a toy shop.
+4. This repository is public: examples and tests use Confab or a toy shop,
+   never a private app's names or details.
 
-## 1. What zp, Confab and ui teach
+## 1. What Confab and ui teach
 
-**zp** has one file system type over a blob library, with two backends
-chosen by configuration: a local directory, and S3 or an S3-compatible
-service (endpoint, region, bucket, an access key pair and a path-style
-flag; a missing region is an error). Its surface is about twenty methods:
-`Exists`, `Attributes`, `GetFile`, `Copy`, `List`, `Upload` from bytes, a
-path, a multipart header or a URL, `Delete`, `DeletePrefix`, `Serve`, and
-a thumbnail maker. Its `Serve` forces `attachment` for every type outside
-a short list of inline-safe ones, honours `?download=1`, sets a restrictive
-`Content-Security-Policy` and fixes the content type of a few extensions.
-It keeps the original file name in the object's metadata, cut at 255
-bytes. Keys are strings the caller builds from a record's id and a
-generated name, and the caller deletes by key when a record goes. Six
-of its call sites delete a file in a service function, after or before
-the record changes, with nothing to say what happens when the second step
-fails. It ships a trimmed copy of an S3 client of about a thousand lines to
-avoid a header problem with one provider.
+**An app that stores uploads** needs one type over two backends chosen by
+configuration: a local directory, and S3 or an S3-compatible service
+(endpoint, region, bucket, an access key pair and a path-style flag). It
+serves what it stored safely: `attachment` for every type outside a short
+list of inline-safe ones, a restrictive `Content-Security-Policy`, and the
+original file name. A file and its record live in two places, so deleting
+one after the other needs an answer for the day the second step fails. S3
+providers differ in the headers they accept, so the client matters too.
 
 **Confab**, the neozp example app, has `internal/confab/files.go`: 90
 lines over one directory. A `Put` writes a file under a random 32-hex key
@@ -115,7 +107,7 @@ record. The key is all it ever needs to open, serve or delete the file.
 with the key. A sweeper deletes pending files past a time-to-live, but
 only after asking the app whether any record still holds the key. `Release`
 queues a delete for a file whose record went away. This is the part Confab
-and zp each wrote by hand, and got wrong in the same crash window.
+wrote by hand, with a crash window between the two steps.
 
 **Backends are small.** A `Store` writes, reads, deletes and lists blobs by
 key. The package ships a local directory; S3-compatible storage is a nested
@@ -144,7 +136,7 @@ files, as neozp's rule asks.
 | D6 | Index storage | The index is a bbolt file the app opens and passes in, like messages' outbox. Still one process (neozp D3) | (Claude), after messages D10 |
 | D7 | Backends | A `Store` interface; `files` ships `local`; `files/s3` is a nested module. No cloud SDK in the root | epistemer (Q3, 2026-12-02) |
 | D8 | Content type | Sniffed from the bytes at `Put` (a content sniffer, not the file name) and stored; the client's claim is ignored. `Put` may take an allowlist and refuses others; `image/*` doesn't match SVG | epistemer (Q4, 2026-12-02) |
-| D9 | Serving | `Serve` helper: attachment unless inline-safe (PDF is not), `nosniff`, sandbox CSP, RFC 6266 names, a strong `ETag`, ranges served by the store, `?download` honoured. No authorization: the route's | (Claude), from zp's needs |
+| D9 | Serving | `Serve` helper: attachment unless inline-safe (PDF is not), `nosniff`, sandbox CSP, RFC 6266 names, a strong `ETag`, ranges served by the store, `?download` honoured. No authorization: the route's | (Claude) |
 | D10 | Size | The limit is read from the stream (config `max_size`, per-`Put` override); a stream past it fails and stores nothing | (Claude) |
 | D11 | Configuration | Getter interfaces per part: the core, `local.Config`, `s3.Config`. `filesschema` (nested) gives them as cfgx groups, pinned with `GoName`; credentials are `Secret` | (Claude) |
 | D12 | Text | Every text a person reads (errors) is an i18n key in `errors.files.<name>`; no generator, no translations shipped | (Claude) |
@@ -290,7 +282,7 @@ type Meta struct {
   small files and a multipart upload past a threshold, with the part
   buffers bounded by a semaphore (a `Put` with unknown size buffers one
   part, at least 5 MiB). Name (percent-encoded), type and SHA-256 go into
-  object metadata, as zp does for the name, so the bucket is readable
+  object metadata, so the bucket is readable
   without the index and `Rebuild` can recover it (§5.2). `OpenRange` is one
   ranged `GetObject` with the exact range, so `Serve` doesn't re-handshake
   per chunk. The SDK's default trailing checksums break several
@@ -318,7 +310,7 @@ state: Pending | Kept | Releasing
 - `Release` asks `InUse` first (when set): a key still held goes back to
   `Kept` and is not deleted. Otherwise it sets `Releasing` and, if the
   store is fast, deletes at once. A failed delete stays `Releasing`, and the
-  sweeper retries with backoff until it works. This closes zp's and
+  sweeper retries with backoff until it works. This closes
   Confab's "delete failed after the record went" hole without the app doing
   anything, and means a posted-back key can't delete a file another
   record holds.
@@ -422,7 +414,7 @@ group, pinned with `GoName`:
 
 `files/wire` builds the `Store` from `files.backend`, so an app switches
 between `local` and `s3` by configuration. A missing S3 setting is an error
-at startup, as zp's missing region is, and a bad credential fails on first
+at startup, and a bad credential fails on first
 use with an error that names no key.
 
 Every setting's label is an i18n key through cfgx's `App.Labels()`, as
@@ -481,11 +473,10 @@ func Sweep(t testing.TB, f *files.Files, inUse files.InUse)
 
 ## 10. Out of v0.1
 
-- Thumbnails and image processing (zp has them). They pull in an imaging
+- Thumbnails and image processing. They pull in an imaging
   dependency and a format zoo; if wanted, a nested module reading a `Store`.
-- Fetching a file from a URL (zp has it, and Confab's photo import does
-  it). It is a server-side request forgery vector, and a host allowlist
-  isn't enough: DNS rebinding and redirects reach `169.254.169.254` and
+- Fetching a file from a URL (Confab's photo import does it). It is a
+  server-side request forgery vector, and a host allowlist isn't enough: DNS rebinding and redirects reach `169.254.169.254` and
   private ranges. The rules for any fetcher, an app's until a nested module
   `files/fetch` exists: check the address in `net.Dialer.Control` *after*
   resolution (refuse loopback, link-local, private and metadata
@@ -511,10 +502,10 @@ fetching in v0.1", with the fetcher rules of §10 written down.
 
 | # | Question | Default (taken) |
 |---|---|---|
-| Q1 | Pending-and-claim with an `InUse` sweeper, or leave orphans to the app (as zp and Confab do)? | Pending, claim, sweep (D4, D15): the crash window is real and both apps hit it |
+| Q1 | Pending-and-claim with an `InUse` sweeper, or leave orphans to the app (as Confab does)? | Pending, claim, sweep (D4, D15): the crash window is real and Confab has it |
 | Q2 | Does the package keep a file's metadata in its own index, or does the app keep name, type and size in its database (as Confab's `talk_files` does)? | The package keeps it (D5); the app may copy it. Without the index, pending and release have nothing to stand on |
-| Q3 | S3 client: a maintained SDK (`aws-sdk-go-v2`), the `gocloud.dev/blob` abstraction zp uses, or a small SigV4 client of our own? | Decided by spike S1. Leaning to the SDK inside the nested module, since zp's trimmed copy shows the cost of carrying a client |
-| Q4 | Content-type detection: the standard library's `http.DetectContentType` (as Confab does, 512 bytes, about a dozen types) or the `mimetype` library (zp's, hundreds of types)? | **Changed by review 0001:** `github.com/gabriel-vasile/mimetype` (no dependencies; reads a bounded prefix and looks inside ZIPs, XML roots and ISO-BMFF brands). The standard library never answers `octet-stream` for `.svg`, `.csv` or `.docx`, so an extension table over it was dead code or let the client's file name decide, and it has no signature for AVIF, HEIC, M4A, FLAC or MOV. No extension table. `image/*` doesn't match SVG |
+| Q3 | S3 client: a maintained SDK (`aws-sdk-go-v2`), the `gocloud.dev/blob` abstraction, or a small SigV4 client of our own? | Decided by spike S1. Leaning to the SDK inside the nested module, since carrying a client of our own has a cost |
+| Q4 | Content-type detection: the standard library's `http.DetectContentType` (as Confab does, 512 bytes, about a dozen types) or the `mimetype` library (hundreds of types)? | **Changed by review 0001:** `github.com/gabriel-vasile/mimetype` (no dependencies; reads a bounded prefix and looks inside ZIPs, XML roots and ISO-BMFF brands). The standard library never answers `octet-stream` for `.svg`, `.csv` or `.docx`, so an extension table over it was dead code or let the client's file name decide, and it has no signature for AVIF, HEIC, M4A, FLAC or MOV. No extension table. `image/*` doesn't match SVG |
 | Q5 | Thumbnails in v0.1? | No (§10); a later nested module |
 | Q6 | Fetch from a URL in v0.1? | No (§10) |
 | Q7 | Presigned or direct-to-bucket uploads and downloads? | No for v0.1: bytes go through the app. **Rationale corrected by review 0001:** a presigned *download* doesn't skip auth (the route authorises, then redirects to a short-lived signed GET with the headers signed in); it saves egress and is reserved as an optional `Presigner` on a store, for a later minor. Direct *uploads* stay out: they skip the sniffing and the cap |
@@ -579,7 +570,7 @@ fetching in v0.1", with the fetcher rules of §10 written down.
 | Disk or bucket fills with rejected uploads | 15-minute TTL and the pending caps (S2 measures) |
 | The index is lost with the S3 objects intact | `Rebuild` reads the object metadata (S1 checks every provider keeps it) |
 | The S3 dependency swamps the module | A nested module; S1 measures it |
-| A provider's S3 differs (path style, checksums, headers) | S1 against MinIO, a guide for two or three real providers; zp's header workaround is a record of one |
+| A provider's S3 differs (path style, checksums, headers) | S1 against MinIO, a guide for two or three real providers |
 | A name or type becomes an XSS or a header injection | D8, D9, `Serve`'s tests with `<script>`, `U+202E`, CRLF and a very long name |
 | `Seek` over S3 is slow for ranges | S1 measures; ranges use `GetObject` ranges, not a download |
 | Two backends drift | One conformance test run by both |

@@ -48,7 +48,7 @@ The name goes into object metadata percent-encoded once, after the package's
 255-byte cut on a rune boundary.
 
 `gocloud.dev/blob` is rejected: it sends trailing checksums with no setting to
-stop them (the failure zp's header workaround exists for), takes four times the
+stop them, which some providers refuse, takes four times the
 memory of the SDK alone, and adds 15 MB to a binary. The hand-written client
 stays the fallback if a provider breaks the SDK, since it passes every check
 above in a quarter of the size; but its multipart, retries and credential
