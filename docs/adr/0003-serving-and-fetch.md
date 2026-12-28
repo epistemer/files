@@ -21,6 +21,8 @@ chromedp), and a fetch helper for a user-supplied URL.
   rendered under `Content-Security-Policy: default-src 'none'; style-src
   'unsafe-inline'; sandbox`, and the script inside (`<script>`, `onload`) doesn't
   run (`document.title` and a window flag stay unset).
+- **SVG in an `<img>`** (added 2026-12-27, `internal/chrometest`): Chrome draws a stored SVG that
+  `Serve` sends as `attachment`, and neither its scripts nor what it links to is asked for.
 - **Names:** an Arabic name and a 296-character one arrive as the download's name
   unchanged (`mime.FormatMediaType` writes `filename*=utf-8''…`). A name with a
   double quote becomes `quote_.pdf`: Chrome's own sanitising, and the header
