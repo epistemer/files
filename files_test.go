@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -698,4 +699,33 @@ func TestUploadOutlastsPendingTTL(t *testing.T) {
 	if state(t, g, file.Key) != files.Pending {
 		t.Fatal("swept before pending_ttl from Put's return")
 	}
+}
+
+// Uploads at the same moment share one write to the index, and each counts the
+// others in it.
+func TestPendingCapsOfUploadsAtOnce(t *testing.T) {
+	cfg := filestest.DefaultConfig()
+	cfg.MaxPendingFiles = 5
+	f := filestest.NewWith(t, cfg)
+	if kept := putAtOnce(f, 40); kept != 5 {
+		t.Errorf("%d of 40 uploads at once were kept, want max_pending_files, 5", kept)
+	}
+}
+
+// putAtOnce puts n files at the same moment and gives how many were kept.
+func putAtOnce(f *files.Files, n int, opts ...files.PutOption) int {
+	var wg sync.WaitGroup
+	var kept atomic.Int64
+	start := make(chan struct{})
+	for range n {
+		wg.Go(func() {
+			<-start
+			if _, err := f.Put(ctx, "a.png", bytes.NewReader(png), opts...); err == nil {
+				kept.Add(1)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	return int(kept.Load())
 }

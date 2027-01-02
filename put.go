@@ -98,20 +98,20 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 	rec := record{State: Pending, StateAt: now, Created: now, Scope: o.scope.text, Private: private,
 		Name: cleanName(name, ctype), ContentType: ctype, Size: limit}
 	if err := f.write(func(files, pending *bolt.Bucket) error {
-		n := pending.Stats().KeyN
-		if n >= f.cfg.FilesMaxPendingFiles() {
-			return ErrTooManyPending
-		}
+		// By a cursor, which sees what the other uploads of this batch wrote;
+		// pending.Stats counts only what is on disk.
+		var n int
 		var bytes int64
 		c := pending.Cursor()
 		for k, _ := c.First(); k != nil; k, _ = c.Next() {
+			n++
 			if v := files.Get(k); v != nil {
 				if pr, err := unmarshal(v); err == nil {
 					bytes += pr.Size
 				}
 			}
 		}
-		if bytes+limit > f.cfg.FilesMaxPendingBytes() {
+		if n >= f.cfg.FilesMaxPendingFiles() || bytes+limit > f.cfg.FilesMaxPendingBytes() {
 			return ErrTooManyPending
 		}
 		return setState(files, pending, key, rec, Pending, now)

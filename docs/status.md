@@ -1,5 +1,20 @@
 # Status
 
+## 2027-01-02: uploads at once got past max_pending_files
+
+- **The fault:** uploads at the same moment didn't count each other against
+  `max_pending_files`. Found while a most for each uploader was written
+  beside it.
+- **How it got in:** the number came from bbolt's `Stats`, which reads the pages
+  on disk. Uploads at once share one transaction (`Batch`, ADR 0002), and what the
+  earlier ones of it wrote isn't on disk yet. The bytes were counted with a
+  cursor, which sees them, two lines below.
+- **Why nothing caught it:** the test of the caps put its files one by one, each
+  in a transaction of its own. `max_pending_bytes` still held, so the growth had
+  a bound.
+- **Now:** one cursor counts both, and `TestPendingCapsOfUploadsAtOnce` puts 40 at
+  once. `Stats` is used nowhere else in the package.
+
 ## 2026-12-27: an SVG that a page shows as a picture
 
 - **Landed:** a check in Chromium, `TestSVGInAnImg`. An app that takes SVG by name

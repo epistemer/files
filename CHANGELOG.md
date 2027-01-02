@@ -5,6 +5,12 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- `files.max_pending_files` counts uploads that begin at the same moment too, as
+  `files.max_pending_bytes` did.
+
 ## [v0.2.0] - 2026-12-22
 
 ### Changed (breaking)
