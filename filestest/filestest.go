@@ -16,14 +16,16 @@ import (
 // Config is a files.Config with the documented defaults, a 32-byte link
 // secret, and fields a test may change.
 type Config struct {
-	MaxSize            int64
-	PendingTTL         time.Duration
-	ReleaseGrace       time.Duration
-	MaxPendingFiles    int
-	MaxPendingBytes    int64
-	LinkTTL            time.Duration
-	LinkSecret         cfgx.Secret
-	LinkSecretPrevious cfgx.Secret
+	MaxSize             int64
+	PendingTTL          time.Duration
+	ReleaseGrace        time.Duration
+	MaxPendingFiles     int
+	MaxPendingBytes     int64
+	MaxPendingFilesEach int
+	MaxPendingBytesEach int64
+	LinkTTL             time.Duration
+	LinkSecret          cfgx.Secret
+	LinkSecretPrevious  cfgx.Secret
 }
 
 // DefaultConfig returns interface.md §7's defaults and a test link secret.
@@ -40,11 +42,16 @@ func (c *Config) FilesPendingTTL() time.Duration       { return c.PendingTTL }
 func (c *Config) FilesReleaseGrace() time.Duration     { return c.ReleaseGrace }
 func (c *Config) FilesMaxPendingFiles() int            { return c.MaxPendingFiles }
 func (c *Config) FilesMaxPendingBytes() int64          { return c.MaxPendingBytes }
+func (c *Config) FilesMaxPendingFilesEach() int        { return c.MaxPendingFilesEach }
+func (c *Config) FilesMaxPendingBytesEach() int64      { return c.MaxPendingBytesEach }
 func (c *Config) FilesLinkTTL() time.Duration          { return c.LinkTTL }
 func (c *Config) FilesLinkSecret() cfgx.Secret         { return c.LinkSecret }
 func (c *Config) FilesLinkSecretPrevious() cfgx.Secret { return c.LinkSecretPrevious }
 
-var _ files.Config = (*Config)(nil)
+var (
+	_ files.Config         = (*Config)(nil)
+	_ files.UploaderConfig = (*Config)(nil)
+)
 
 // fixture is what New made, for the Assert helpers.
 type fixture struct {

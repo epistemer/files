@@ -1,6 +1,6 @@
 ---
 name: files
-description: How to use files (github.com/epistemer/files), neozp's file storage package for the files people upload, kept on local disk or in an S3-compatible bucket and tied to the records that hold them. Use it when storing uploads (Put, PutHeader, Accept, MaxSize, WithScope), declaring scope kinds and link subjects once at package level (DeclareScopeKind, ScopeKind.Of, ScopeKind.All, Scope, LookupScopeKind, ScopeKinds), reading files back (Open, Stat, Each, Entry, State, RequireScope), keeping or dropping them with their records (Claim, Release, InUse, the sweeper Run or Sweep, Reconcile, Rebuild, Compact, Recorder and Event), serving them (Serve, Inline, DefaultInline, CacheControl, ServeScope, ?download), private files and their signed links (Private, Public, WithPrivateDefault, Link, ValidFor, LinkScope, ServeLink, link_secret rotation), wiring the store (files/wire NewStore, files/local, files/s3 WithMaxUploads, files.backend, BackendLocal, BackendS3), adding filesschema to a cfgx schema, answering its errors (errors.files.*), or testing with filestest (New, NewWith, Held, Sweep, AssertSettled, AssertStored, AssertNoOrphans, TestStore).
+description: How to use files (github.com/epistemer/files), neozp's file storage package for the files people upload, kept on local disk or in an S3-compatible bucket and tied to the records that hold them. Use it when storing uploads (Put, PutHeader, Accept, MaxSize, WithScope, UploadedBy), declaring scope kinds and link subjects once at package level (DeclareScopeKind, ScopeKind.Of, ScopeKind.All, Scope, LookupScopeKind, ScopeKinds), reading files back (Open, Stat, Each, Entry, State, RequireScope), keeping or dropping them with their records (Claim, Release, InUse, the sweeper Run or Sweep, Reconcile, Rebuild, Compact, Recorder and Event), serving them (Serve, Inline, DefaultInline, CacheControl, ServeScope, ?download), private files and their signed links (Private, Public, WithPrivateDefault, Link, ValidFor, LinkScope, ServeLink, link_secret rotation), wiring the store (files/wire NewStore, files/local, files/s3 WithMaxUploads, files.backend, BackendLocal, BackendS3), adding filesschema to a cfgx schema, asking whether an index is empty (Empty), answering its errors (errors.files.*), or testing with filestest (New, NewWith, Held, Sweep, AssertSettled, AssertStored, AssertNoOrphans, TestStore).
 ---
 
 # Using files
@@ -79,13 +79,16 @@ func run(ctx context.Context, cfg *settings.Serve, logger *slog.Logger) error {
   imports no cloud SDK. Tag names: `vX`, `s3/vX`, `wire/vX`, `filesschema/vX`.
 - `cfg.FilesBackend()` is a typed `files.Backend` (`files.BackendLocal`,
   `files.BackendS3`): compare with those, never with `"s3"`.
+- `files.Empty(index)` (A9) says whether an index holds no file in any state. It
+  writes nothing, so ask it before `files.New`, which does.
 - Options: `WithLogger(l)`, `WithRecorder(func(files.Event))` (each state
   change: `Key`, `State`, `Cause`, `Time`), `WithClock(c)` for tests,
   `WithoutInUse()`. Instead of `fs.Run`, a jobs task may call
   `fs.Sweep(ctx)` on a schedule; `Run` twice is `ErrAlreadyRunning`.
 - Settings (`files.*`): `backend`, `max_size` (20 MiB), `pending_ttl` (15m),
   `release_grace` (1m), `max_pending_files` (1000), `max_pending_bytes`
-  (1 GiB), `index` (`files-index.db`), `link_ttl` (5m), `link_secret` and
+  (1 GiB), `max_pending_files_each` and `max_pending_bytes_each` (0, no limit;
+  A9, newer than v0.2.0), `index` (`files-index.db`), `link_ttl` (5m), `link_secret` and
   `link_secret_previous` (32 bytes or more), `local.dir` (`files`), and
   `s3.endpoint`, `s3.bucket`, `s3.region`, `s3.access_key`, `s3.secret_key`,
   `s3.path_style`. filesschema pins the getters' names (`FilesPendingTTL`,
@@ -188,10 +191,16 @@ if oldKey != "" {
   not when the file is picked.
 - `MaxSize(n)` lowers the limit per call. `WithScope(s)` tags a file;
   `RequireScope(s)` / `ServeScope(s)` / `LinkScope(s)` refuse other scopes.
+- `UploadedBy(Customers.Of(id))` (A9, newer than v0.2.0) says who puts the file,
+  as a declared kind and an id, so that `max_pending_*_each` keeps one uploader
+  from using up `max_pending_*`, which all share (`ErrUploaderPending`, 429). It
+  isn't the scope, opens nothing, and the index forgets it once the file isn't
+  pending. Settings from `filesschema` have the limits; a hand-written `Config`
+  adds `files.UploaderConfig`'s two getters, or sets none.
 - `Private()` and `Public()` choose per call; `WithPrivateDefault()` makes
   private the default. A private `Put` needs the link secret.
 - Errors (`errors.files.*`): `ErrTooLarge`, `ErrTypeNotAllowed`,
-  `ErrTooManyPending`, `ErrNotFound`, `ErrReleased` (a `Claim` of a releasing
+  `ErrTooManyPending`, `ErrUploaderPending`, `ErrNotFound`, `ErrReleased` (a `Claim` of a releasing
   file), `ErrScope`, `ErrBadScope`, `ErrBadKey`, `ErrBackend`, `ErrLink`, `ErrLinkSecret`,
   `ErrBadSubject`, `ErrNoInUse`, `ErrAlreadyRunning`. `ErrScope` and `ErrLink`
   answer as not found.

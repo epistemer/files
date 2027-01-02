@@ -1,5 +1,15 @@
 # Status
 
+## 2027-01-02: amendment A9, an empty index and a most for each uploader (proposed)
+
+- **An app needs both.**
+- **Landed:** `Empty`, `UploadedBy`, `UploaderConfig`, `ErrUploaderPending`, and
+  two settings in `filesschema`, 0 by default. The tests put 40 files at once for
+  one uploader, and look at what each way out of the pending ones gives back.
+- **Decided for you:** the details in A9, each with why.
+- **Next:** the release of the root module, then `filesschema`.
+- **Waiting on you:** A9, before the release.
+
 ## 2027-01-02: uploads at once got past max_pending_files
 
 - **The fault:** uploads at the same moment didn't count each other against

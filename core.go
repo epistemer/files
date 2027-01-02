@@ -23,6 +23,15 @@ type Config interface {
 	FilesLinkSecretPrevious() cfgx.Secret // A1; at least 32 bytes when set
 }
 
+// UploaderConfig is what a Config may say besides: how much one uploader
+// (UploadedBy) may have waiting to be claimed, so that none can use up what
+// max_pending_files and max_pending_bytes leave for all. Zero is no most of its
+// own. filesschema's settings have both; a Config without them sets none (A9).
+type UploaderConfig interface {
+	FilesMaxPendingFilesEach() int
+	FilesMaxPendingBytesEach() int64
+}
+
 // InUse reports which of keys any record still holds. It is required (D4).
 type InUse func(ctx context.Context, keys []string) (map[string]bool, error)
 
@@ -139,6 +148,27 @@ func New(s Store, index *bolt.DB, cfg Config, inUse InUse, opts ...Option) (*Fil
 	return f, nil
 }
 
+// Empty reports whether an index holds no file, in any state. It reads one key
+// and writes nothing, so it can be asked before New, of an index that may be
+// another app's: New writes to it (A9). A record that the sweeper set aside
+// because it doesn't decode counts as a file.
+func Empty(index *bolt.DB) (bool, error) {
+	empty := true
+	if err := index.View(func(tx *bolt.Tx) error {
+		for _, name := range [][]byte{bucketFiles, bucketBad} {
+			if b := tx.Bucket(name); b != nil {
+				if k, _ := b.Cursor().First(); k != nil {
+					empty = false
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return false, ErrBackend.Wrap(err)
+	}
+	return empty, nil
+}
+
 // now is UTC with no monotonic reading, so a File from Put equals one read back.
 func (f *Files) now() time.Time { return f.clock.Now().Round(0).UTC() }
 
@@ -190,6 +220,9 @@ func (f *Files) write(fn func(files, pending *bolt.Bucket) error) error {
 
 func setState(files, pending *bolt.Bucket, key string, r record, s State, at time.Time) error {
 	r.State, r.StateAt = s, at
+	if s != Pending {
+		r.Uploader = "" // kept only to count what is pending
+	}
 	if s == Pending {
 		if err := pending.Put([]byte(key), nil); err != nil {
 			return err

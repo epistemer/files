@@ -18,23 +18,25 @@ var _ = engine.GeneratedV1
 
 // values holds every setting of the app.
 type values struct {
-	FilesBackend            files.Backend
-	FilesMaxSize            int64
-	FilesPendingTTL         time.Duration
-	FilesReleaseGrace       time.Duration
-	FilesMaxPendingFiles    int
-	FilesMaxPendingBytes    int64
-	FilesIndex              string
-	FilesLinkTTL            time.Duration
-	FilesLinkSecret         cfgx.Secret
-	FilesLinkSecretPrevious cfgx.Secret
-	FilesLocalDir           string
-	FilesS3Endpoint         string
-	FilesS3Bucket           string
-	FilesS3Region           string
-	FilesS3AccessKey        cfgx.Secret
-	FilesS3SecretKey        cfgx.Secret
-	FilesS3PathStyle        bool
+	FilesBackend             files.Backend
+	FilesMaxSize             int64
+	FilesPendingTTL          time.Duration
+	FilesReleaseGrace        time.Duration
+	FilesMaxPendingFiles     int
+	FilesMaxPendingBytes     int64
+	FilesMaxPendingFilesEach int
+	FilesMaxPendingBytesEach int64
+	FilesIndex               string
+	FilesLinkTTL             time.Duration
+	FilesLinkSecret          cfgx.Secret
+	FilesLinkSecretPrevious  cfgx.Secret
+	FilesLocalDir            string
+	FilesS3Endpoint          string
+	FilesS3Bucket            string
+	FilesS3Region            string
+	FilesS3AccessKey         cfgx.Secret
+	FilesS3SecretKey         cfgx.Secret
+	FilesS3PathStyle         bool
 }
 
 // The values of files.backend, and their texts.
@@ -124,6 +126,34 @@ var keys = [...]engine.Key[values]{
 			return nil
 		},
 		Default: func(v *values) { v.FilesMaxPendingBytes = 1073741824 },
+	},
+	{
+		Path: "files.max_pending_files_each", Env: "TOY_FILES_MAX_PENDING_FILES_EACH", Flag: "files-max-pending-files-each",
+		Type: "int", Desc: "Most files of one uploader waiting to be claimed at once, where the app says who uploads; 0 for no limit but the one for all", DefaultText: "0",
+		Set:   func(v *values, raw string) error { return engine.ParseInt(raw, &v.FilesMaxPendingFilesEach) },
+		IsSet: func(v *values) bool { return v.FilesMaxPendingFilesEach != 0 },
+		Show:  func(v *values) any { return v.FilesMaxPendingFilesEach },
+		Check: func(v *values) error {
+			if err := engine.AtLeast(v.FilesMaxPendingFilesEach, 0, "0"); err != nil {
+				return err
+			}
+			return nil
+		},
+		Default: func(v *values) { v.FilesMaxPendingFilesEach = 0 },
+	},
+	{
+		Path: "files.max_pending_bytes_each", Env: "TOY_FILES_MAX_PENDING_BYTES_EACH", Flag: "files-max-pending-bytes-each",
+		Type: "bytesize", Desc: "Most bytes of one uploader waiting to be claimed at once, where the app says who uploads; 0 for no limit but the one for all. One file is always let in", DefaultText: "0",
+		Set:   func(v *values, raw string) error { return engine.ParseByteSize(raw, &v.FilesMaxPendingBytesEach) },
+		IsSet: func(v *values) bool { return v.FilesMaxPendingBytesEach != 0 },
+		Show:  func(v *values) any { return engine.FormatByteSize(v.FilesMaxPendingBytesEach) },
+		Check: func(v *values) error {
+			if err := engine.AtLeast(v.FilesMaxPendingBytesEach, 0, "0"); err != nil {
+				return err
+			}
+			return nil
+		},
+		Default: func(v *values) { v.FilesMaxPendingBytesEach = 0 },
 	},
 	{
 		Path: "files.index", Env: "TOY_FILES_INDEX", Flag: "files-index",
@@ -235,6 +265,8 @@ type Files interface {
 	FilesReleaseGrace() time.Duration
 	FilesMaxPendingFiles() int
 	FilesMaxPendingBytes() int64
+	FilesMaxPendingFilesEach() int
+	FilesMaxPendingBytesEach() int64
 	FilesIndex() string
 	FilesLinkTTL() time.Duration
 	FilesLinkSecret() cfgx.Secret
@@ -266,6 +298,12 @@ func (g *filesGroup) FilesMaxPendingFiles() int { return g.r.cur.Load().FilesMax
 
 // FilesMaxPendingBytes returns files.max_pending_bytes: Most bytes waiting to be claimed at once
 func (g *filesGroup) FilesMaxPendingBytes() int64 { return g.r.cur.Load().FilesMaxPendingBytes }
+
+// FilesMaxPendingFilesEach returns files.max_pending_files_each: Most files of one uploader waiting to be claimed at once, where the app says who uploads; 0 for no limit but the one for all
+func (g *filesGroup) FilesMaxPendingFilesEach() int { return g.r.cur.Load().FilesMaxPendingFilesEach }
+
+// FilesMaxPendingBytesEach returns files.max_pending_bytes_each: Most bytes of one uploader waiting to be claimed at once, where the app says who uploads; 0 for no limit but the one for all. One file is always let in
+func (g *filesGroup) FilesMaxPendingBytesEach() int64 { return g.r.cur.Load().FilesMaxPendingBytesEach }
 
 // FilesIndex returns files.index: The index file (bbolt)
 func (g *filesGroup) FilesIndex() string { return g.r.cur.Load().FilesIndex }
@@ -329,18 +367,20 @@ type Values struct {
 
 // FilesValues holds the files settings, for Test.
 type FilesValues struct {
-	Backend            files.Backend
-	MaxSize            int64
-	PendingTTL         time.Duration
-	ReleaseGrace       time.Duration
-	MaxPendingFiles    int
-	MaxPendingBytes    int64
-	Index              string
-	LinkTTL            time.Duration
-	LinkSecret         cfgx.Secret
-	LinkSecretPrevious cfgx.Secret
-	Local              FilesLocalValues
-	S3                 FilesS3Values
+	Backend             files.Backend
+	MaxSize             int64
+	PendingTTL          time.Duration
+	ReleaseGrace        time.Duration
+	MaxPendingFiles     int
+	MaxPendingBytes     int64
+	MaxPendingFilesEach int
+	MaxPendingBytesEach int64
+	Index               string
+	LinkTTL             time.Duration
+	LinkSecret          cfgx.Secret
+	LinkSecretPrevious  cfgx.Secret
+	Local               FilesLocalValues
+	S3                  FilesS3Values
 }
 
 // FilesLocalValues holds the files.local settings, for Test.
@@ -366,6 +406,8 @@ func (tv *Values) load(v *values) {
 	tv.Files.ReleaseGrace = v.FilesReleaseGrace
 	tv.Files.MaxPendingFiles = v.FilesMaxPendingFiles
 	tv.Files.MaxPendingBytes = v.FilesMaxPendingBytes
+	tv.Files.MaxPendingFilesEach = v.FilesMaxPendingFilesEach
+	tv.Files.MaxPendingBytesEach = v.FilesMaxPendingBytesEach
 	tv.Files.Index = v.FilesIndex
 	tv.Files.LinkTTL = v.FilesLinkTTL
 	tv.Files.LinkSecret = v.FilesLinkSecret
@@ -387,6 +429,8 @@ func (tv *Values) store(v *values) {
 	v.FilesReleaseGrace = tv.Files.ReleaseGrace
 	v.FilesMaxPendingFiles = tv.Files.MaxPendingFiles
 	v.FilesMaxPendingBytes = tv.Files.MaxPendingBytes
+	v.FilesMaxPendingFilesEach = tv.Files.MaxPendingFilesEach
+	v.FilesMaxPendingBytesEach = tv.Files.MaxPendingBytesEach
 	v.FilesIndex = tv.Files.Index
 	v.FilesLinkTTL = tv.Files.LinkTTL
 	v.FilesLinkSecret = tv.Files.LinkSecret
@@ -443,7 +487,7 @@ type Serve struct {
 // them. The slice is a copy.
 func (c *Serve) Args() []string { return slices.Clone(c.args) }
 
-var keysServe = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+var keysServe = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
 
 func newServe(s *engine.Snapshot[values], w *engine.Writer[values], args []string) *Serve {
 	r := &root{cur: s}

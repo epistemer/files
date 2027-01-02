@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/epistemer/cfgx"
@@ -728,4 +729,190 @@ func putAtOnce(f *files.Files, n int, opts ...files.PutOption) int {
 	close(start)
 	wg.Wait()
 	return int(kept.Load())
+}
+
+// One uploader can't use up what all share, and what it has waiting is freed by
+// whatever ends the wait.
+func TestPendingCapsOfEachUploader(t *testing.T) {
+	cfg := filestest.DefaultConfig()
+	cfg.MaxPendingFilesEach = 2
+	f := filestest.NewWith(t, cfg)
+	ann, ben := files.UploadedBy(merchant.Of("1")), files.UploadedBy(merchant.Of("2"))
+	full := func(why string) {
+		t.Helper()
+		if _, err := f.Put(ctx, "a.png", bytes.NewReader(png), ann); !errors.Is(err, files.ErrUploaderPending) {
+			t.Fatalf("%s: %v, want ErrUploaderPending", why, err)
+		}
+	}
+	first, second := put(t, f, "a.png", png, ann), put(t, f, "b.png", png, ann)
+	full("a third")
+	put(t, f, "a.png", png, ben)
+	put(t, f, "a.png", png)
+	put(t, f, "a.png", png, files.WithScope(merchant.Of("1"))) // whose it is isn't who puts it
+	put(t, f, "a.png", png, files.UploadedBy(files.Scope{}))
+
+	if err := f.Claim(ctx, []string{first.Key}); err != nil {
+		t.Fatal(err)
+	}
+	third := put(t, f, "c.png", png, ann)
+	full("after Claim")
+	if err := f.Release(ctx, []string{second.Key}); err != nil {
+		t.Fatal(err)
+	}
+	put(t, f, "d.png", png, ann)
+	full("after Release")
+	filestest.ClockOf(t, f).Advance(16 * time.Minute)
+	filestest.Sweep(t, f, filestest.Held(first.Key, third.Key)) // one rescued, one let go
+	put(t, f, "e.png", png, ann)
+	put(t, f, "f.png", png, ann)
+	full("after Sweep")
+
+	// A Put that fails gives its room back, whatever it fails of.
+	g := filestest.NewWith(t, cfg)
+	put(t, g, "a.png", png, ann)
+	for name, fail := range map[string]func() error{
+		"too large": func() error {
+			_, err := g.Put(ctx, "a.png", io.MultiReader(bytes.NewReader(png), bytes.NewReader(make([]byte, 5000))), ann, files.MaxSize(4000))
+			return err
+		},
+		"cut off": func() error {
+			_, err := g.Put(ctx, "a.png", io.MultiReader(bytes.NewReader(make([]byte, 4000)), iotest.ErrReader(io.ErrUnexpectedEOF)), ann)
+			return err
+		},
+		"cancelled": func() error {
+			c, cancel := context.WithCancel(ctx)
+			_, err := g.Put(c, "a.png", io.MultiReader(bytes.NewReader(make([]byte, 4000)), readerFunc(func([]byte) (int, error) { cancel(); return 0, io.EOF })), ann)
+			return err
+		},
+	} {
+		if err := fail(); err == nil || errors.Is(err, files.ErrUploaderPending) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	put(t, g, "b.png", png, ann)
+	if _, err := g.Put(ctx, "a.png", bytes.NewReader(png), ann); !errors.Is(err, files.ErrUploaderPending) {
+		t.Fatalf("after the failed ones: %v", err)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestPendingBytesOfEachUploader(t *testing.T) {
+	cfg := filestest.DefaultConfig()
+	cfg.MaxSize = int64(len(png))
+	cfg.MaxPendingBytesEach = 2*int64(len(png)) + 1
+	f := filestest.NewWith(t, cfg)
+	ann := files.UploadedBy(merchant.Of("1"))
+	put(t, f, "a.png", png, ann)
+	put(t, f, "b.png", png, ann)
+	if _, err := f.Put(ctx, "c.png", bytes.NewReader(png), ann); !errors.Is(err, files.ErrUploaderPending) {
+		t.Fatalf("over the bytes of one: %v", err)
+	}
+	put(t, f, "c.png", png, files.UploadedBy(merchant.Of("2")))
+
+	// A most below max_size lets one file through, and not two.
+	cfg.MaxPendingBytesEach = 1
+	g := filestest.NewWith(t, cfg)
+	put(t, g, "a.png", png, ann)
+	if _, err := g.Put(ctx, "b.png", bytes.NewReader(png), ann); !errors.Is(err, files.ErrUploaderPending) {
+		t.Fatalf("a second under a most below max_size: %v", err)
+	}
+}
+
+func TestPendingCapsOfEachUploaderAtOnce(t *testing.T) {
+	cfg := filestest.DefaultConfig()
+	cfg.MaxPendingFilesEach = 3
+	f := filestest.NewWith(t, cfg)
+	if kept := putAtOnce(f, 40, files.UploadedBy(merchant.Of("1"))); kept != 3 {
+		t.Errorf("%d of 40 uploads at once were kept, want 3", kept)
+	}
+}
+
+// An uploader that wasn't read from a declared kind, or has no id, mustn't count
+// as nobody.
+func TestUploadedByARefusedScope(t *testing.T) {
+	f := filestest.New(t)
+	if _, err := f.Put(ctx, "a.png", bytes.NewReader(png), files.UploadedBy(merchant.Of(""))); !errors.Is(err, files.ErrBadScope) {
+		t.Errorf("an empty id: %v", err)
+	}
+}
+
+// Without limits for each, as before them, one uploader may use what all share.
+func TestNoCapOfEachUploader(t *testing.T) {
+	cfg := filestest.DefaultConfig()
+	cfg.MaxPendingFiles = 10
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "index.db"), 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old, err := files.New(filestest.NewMemory(), db, struct{ files.Config }{cfg}, nil, files.WithoutInUse()) // has no UploaderConfig
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]*files.Files{"zero": filestest.NewWith(t, cfg), "a config from before": old} {
+		if kept := putAtOnce(f, 20, files.UploadedBy(merchant.Of("1"))); kept != 10 {
+			t.Errorf("%s: %d kept, want 10", name, kept)
+		}
+	}
+}
+
+func TestEmpty(t *testing.T) {
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "index.db"), 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(when string, want bool) {
+		t.Helper()
+		if got, err := files.Empty(db); err != nil || got != want {
+			t.Errorf("%s: %v, %v, want %v", when, got, err, want)
+		}
+	}
+	want("a new file", true)
+	if err := db.View(func(tx *bolt.Tx) error {
+		if k, _ := tx.Cursor().First(); k != nil {
+			t.Errorf("Empty wrote %q", k)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, clock := filestest.DefaultConfig(), filestest.NewClock(time.Now())
+	f, err := files.New(filestest.NewMemory(), db, cfg, filestest.Held(), files.WithClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("after New", true)
+	file := put(t, f, "a.png", png)
+	want("a pending file", false)
+	if err := f.Claim(ctx, []string{file.Key}); err != nil {
+		t.Fatal(err)
+	}
+	want("a kept file", false)
+	if err := f.Release(ctx, []string{file.Key}); err != nil {
+		t.Fatal(err)
+	}
+	want("a file being deleted", false)
+	clock.Advance(2 * time.Minute)
+	if err := f.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want("after the last is deleted", true)
+	if err := db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte("files")).Put([]byte(strings.Repeat("a", 32)), []byte{0xff})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sweep(ctx); err != nil { // sets it aside
+		t.Fatal(err)
+	}
+	want("a record set aside", false)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := files.Empty(db); !errors.Is(err, files.ErrBackend) {
+		t.Errorf("a closed index: %v", err)
+	}
 }
