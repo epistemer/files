@@ -100,7 +100,7 @@ holds its key, then claim it.
 ```go
 stored, err := fs.PutHeader(ctx, header, files.Accept("image/*"), files.Public())
 if err != nil {
-	return err // ErrTooLarge, ErrTypeNotAllowed, ErrTooManyPending
+	return err // ErrTooLarge, ErrTypeNotAllowed, ErrTooManyPending, ErrUploaderPending
 }
 if err := db.SaveAvatar(ctx, userID, stored.Key); err != nil {
 	return err // the file stays pending; the sweeper deletes it after pending_ttl and release_grace
@@ -134,6 +134,26 @@ the bytes. `Accept("image/*")` matches raster images only; list
 `image/svg+xml` by name if you really want SVG. A name is cleaned (NFC, no
 path, no control or bidi characters, at most 255 bytes); an empty one becomes
 `file.png` from the type.
+
+**One uploader and the others.** Files that are put and never saved wait for
+`pending_ttl`, and `files.max_pending_files` and `files.max_pending_bytes` bound
+all of them together. So that one person can't use that up, say who uploads, and
+set a limit for one:
+
+```go
+stored, err := fs.PutHeader(ctx, header, files.UploadedBy(Customers.Of(customerID)))
+```
+
+`files.max_pending_files_each` and `files.max_pending_bytes_each` are 0 by default,
+which is no limit. Keep the bytes at `files.max_size` or more: an upload counts at
+its greatest size until it is stored, so under a smaller limit an uploader gets one
+file in at a time. Over them `Put` answers `ErrUploaderPending`. For somebody who
+isn't signed in, a kind of its own and the address they come from will do. An app
+with a hand-written `Config` adds `UploaderConfig`'s two getters.
+
+**An index from elsewhere.** `files.Empty(index)` says whether it holds any file,
+before `files.New` writes to it: for an app that checks, after a restore, that its
+index and its database belong together.
 
 ## 4. Showing a file: `Serve` and private links
 

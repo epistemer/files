@@ -22,10 +22,11 @@ const sniffLen = 3072
 type PutOption func(*putOptions)
 
 type putOptions struct {
-	accept  []string
-	maxSize int64
-	scope   Scope
-	private *bool
+	accept   []string
+	maxSize  int64
+	scope    Scope
+	uploader Scope
+	private  *bool
 }
 
 // Accept limits the content types Put takes. "image/*" matches raster images
@@ -43,6 +44,16 @@ func MaxSize(n int64) PutOption { return func(o *putOptions) { o.maxSize = n } }
 // process doesn't declare.
 func WithScope(s Scope) PutOption { return func(o *putOptions) { o.scope = s } }
 
+// UploadedBy says who puts the file, so that it counts against what one uploader
+// may have waiting to be claimed (UploaderConfig, A9). Who that is is a declared
+// kind and an id, as a scope is, and often the same one, but it opens nothing:
+// only WithScope does. Put refuses what WithScope refuses, with ErrBadScope; the
+// zero Scope is nobody, whose files count against the limits for all alone. The
+// index forgets it once the file isn't pending.
+//
+//	f.Put(ctx, name, r, files.WithScope(Orders.Of(order)), files.UploadedBy(Customers.Of(customer)))
+func UploadedBy(s Scope) PutOption { return func(o *putOptions) { o.uploader = s } }
+
 // Private makes the file served only by ServeLink (A1).
 func Private() PutOption { t := true; return func(o *putOptions) { o.private = &t } }
 
@@ -57,7 +68,7 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 	for _, fn := range opts {
 		fn(&o)
 	}
-	if !o.scope.storable() {
+	if !o.scope.storable() || !o.uploader.storable() {
 		return File{}, ErrBadScope
 	}
 	private := f.privateDefault
@@ -96,27 +107,39 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 	// Until it is filled in, a record's Size is what the upload may still
 	// grow to, so uploads in progress count fully against max_pending_bytes.
 	rec := record{State: Pending, StateAt: now, Created: now, Scope: o.scope.text, Private: private,
-		Name: cleanName(name, ctype), ContentType: ctype, Size: limit}
+		Name: cleanName(name, ctype), ContentType: ctype, Size: limit, Uploader: o.uploader.text}
 	if err := f.write(func(files, pending *bolt.Bucket) error {
-		n := pending.Stats().KeyN
-		if n >= f.cfg.FilesMaxPendingFiles() {
-			return ErrTooManyPending
-		}
-		var bytes int64
+		// By a cursor, which sees what the other uploads of this batch wrote;
+		// pending.Stats counts only what is on disk.
+		var n, own int
+		var bytes, ownBytes int64 // own: of this uploader
 		c := pending.Cursor()
 		for k, _ := c.First(); k != nil; k, _ = c.Next() {
+			n++
 			if v := files.Get(k); v != nil {
 				if pr, err := unmarshal(v); err == nil {
 					bytes += pr.Size
+					if rec.Uploader != "" && pr.Uploader == rec.Uploader {
+						own++
+						ownBytes += pr.Size
+					}
 				}
 			}
 		}
-		if bytes+limit > f.cfg.FilesMaxPendingBytes() {
+		// One that has nothing waiting may put a file whatever its limits are:
+		// one below max_size would else refuse every file, and say that the
+		// uploader has too many.
+		if own > 0 {
+			if most, mostBytes := f.each(); most > 0 && own >= most || mostBytes > 0 && ownBytes+limit > mostBytes {
+				return ErrUploaderPending
+			}
+		}
+		if n >= f.cfg.FilesMaxPendingFiles() || bytes+limit > f.cfg.FilesMaxPendingBytes() {
 			return ErrTooManyPending
 		}
 		return setState(files, pending, key, rec, Pending, now)
 	}); err != nil {
-		if err == ErrTooManyPending {
+		if err == ErrTooManyPending || err == ErrUploaderPending {
 			return File{}, err
 		}
 		return File{}, ErrBackend.Wrap(err)
@@ -171,6 +194,14 @@ func (f *Files) Put(ctx context.Context, name string, r io.Reader, opts ...PutOp
 		return File{}, ErrBackend.Wrap(errString("files: the upload took longer than pending_ttl"))
 	}
 	return rec.file(key), nil
+}
+
+// each gives what one uploader may have waiting; zero is no most.
+func (f *Files) each() (number int, bytes int64) {
+	if c, ok := f.cfg.(UploaderConfig); ok {
+		return c.FilesMaxPendingFilesEach(), c.FilesMaxPendingBytesEach()
+	}
+	return 0, 0
 }
 
 // PutHeader is Put for a multipart file. It reads the stream and trusts

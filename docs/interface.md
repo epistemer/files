@@ -47,7 +47,9 @@ The ui side (`StoredOf`) is a ui amendment, not part of this module (§9).
    the store is given it (A5).
 7. **Bounded growth.** `max_size` is read from the stream, not the header;
    `max_pending_files` and `max_pending_bytes` bound pending records
-   (`ErrTooManyPending`); `pending_ttl` is 15 minutes.
+   (`ErrTooManyPending`), and `max_pending_files_each` and
+   `max_pending_bytes_each` what one uploader has of them
+   (`ErrUploaderPending`, A9); `pending_ttl` is 15 minutes.
 8. **Safe serving by default.** `Serve` sends `attachment` outside a closed
    inline list (PDF and SVG are attachments), `nosniff`, a sandbox CSP, an
    RFC 6266 file name, a strong `ETag`, `private, no-cache`.
@@ -421,6 +423,8 @@ func NewStore(ctx context.Context, cfg StoreConfig, logger *slog.Logger) (files.
 | | `release_grace` | `Duration`, `Min(1s)` | `1m` | `FilesReleaseGrace()` |
 | | `max_pending_files` | `Int`, `Min(1)` | `1000` | `FilesMaxPendingFiles()` |
 | | `max_pending_bytes` | `Bytes`, `Min(1MiB)` | `1 GiB` | `FilesMaxPendingBytes()` |
+| | `max_pending_files_each` | `Int`, `Min(0)` | `0`, no limit | `FilesMaxPendingFilesEach()` (A9) |
+| | `max_pending_bytes_each` | `Bytes`, `Min(0)` | `0`, no limit | `FilesMaxPendingBytesEach()` (A9) |
 | | `index` | `Path` | `files-index.db` | `FilesIndex() string` |
 | | `link_ttl` | `Duration`, `Min(10s)`, `Max(1h)` | `5m` | `FilesLinkTTL()` (A1) |
 | | `link_secret` | `Secret` | unset | `FilesLinkSecret()` (A1) |
@@ -495,6 +499,7 @@ commit failure then `AssertSettled`; the serving header tests with `<script>`,
 | `ErrTypeNotAllowed` | `errors.files.type_not_allowed` | `file type is not allowed` | `Invalid` | outside `Accept` |
 | `ErrBadKey` | `errors.files.bad_key` | `file key is not valid` | `Invalid` | `ValidKey` is false |
 | `ErrTooManyPending` | `errors.files.too_many_pending` | `too many files are waiting to be saved` | `Unavailable` | pending caps reached |
+| `ErrUploaderPending` | `errors.files.uploader_pending` | `too many of your files are waiting to be saved` | `RateLimited` | the uploader of `UploadedBy` has as many waiting as one may (A9) |
 | `ErrReleased` | `errors.files.released` | `file was released` | `Conflict` | `Claim` of a `Releasing` file |
 | `ErrScope` | `errors.files.scope` | `file belongs to another scope` | `NotFound` | `RequireScope` mismatch (answers as not found: it doesn't say the file exists) |
 | `ErrBadScope` | `errors.files.bad_scope` | `file scope needs a declared kind and an id` | `Invalid` | a scope `Of` or `All` refused, in any call but `ServeLink`; `WithScope` of a kind not declared (A8) |
@@ -840,3 +845,51 @@ var ErrBadScope                        // errors.files.bad_scope, Invalid
   files. No `Of` or `All` produces it, but a `files.Scope` variable or field
   nobody set is one: it stores a file unscoped and matches unscoped files, so
   build a scope where it is used, with `Of`, instead of filling it in later.
+
+### A9. An empty index, and a most for each uploader (proposed 2027-01-02, for epistemer to lock before the release)
+
+Two things an app needs and couldn't ask for: whether an index holds anybody's
+files, and a limit on what one uploader has waiting, beside `max_pending_files` and
+`max_pending_bytes`, which are one allowance for everybody.
+
+```go
+func Empty(index *bbolt.DB) (bool, error) // no file in any state; writes nothing
+
+func UploadedBy(s Scope) PutOption        // who puts the file: a declared kind and an id
+
+type UploaderConfig interface {           // optional, beside Config; zero is no limit
+	FilesMaxPendingFilesEach() int
+	FilesMaxPendingBytesEach() int64
+}
+var ErrUploaderPending                    // errors.files.uploader_pending, RateLimited
+```
+
+- **`Empty` takes the index, not a `Files`.** `New` writes its buckets, and an
+  app asks this of an index that may be another database's. It reads one key. A
+  record that was set aside because it doesn't decode counts: somebody's blob is
+  behind it.
+- **An uploader is a `Scope`,** because that is the package's typed kind and id:
+  a misspelled kind doesn't build, and an empty id is `ErrBadScope` and not
+  nobody. It isn't the file's scope, though it is often the same one: an order's
+  file belongs to the order and is put by a customer. It opens nothing, and isn't
+  in `File`.
+- **The count is taken in the transaction that writes the record,** as the one for
+  all is. An upload in progress counts at its limit. `Claim`, `Release`, the
+  sweeper and a `Put` that fails free it, as they take the file from the pending
+  ones.
+- **The record keeps the uploader (field 10) only while the file is pending.**
+  Nothing needs it later, and who uploaded what is the app's to keep. A record
+  without one, such as an older one or one that `Rebuild` made, counts against the
+  limits for all alone.
+- **Nothing waiting, one file goes in,** whatever the limits for one are. With
+  `max_pending_bytes_each` below `max_size` every file would else be refused, and
+  the uploader told of files that it doesn't have.
+- **Its own error,** so that an app can tell one busy uploader (429) from a store
+  that is full for everybody (503).
+- **The defaults change nothing:** both settings are 0, and a `Put` without
+  `UploadedBy` counts for nobody.
+
+What was weighed: counting by `WithScope`, which needs no new option, but limits
+by what a file belongs to, where many may upload to one and some files have none;
+and the two getters in `Config`, which would stop every app's build that writes
+its own `Config`.

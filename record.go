@@ -42,6 +42,7 @@ type record struct {
 	SHA256      string    // 7, hex; "" until the blob is stored
 	Created     time.Time // 8, Unix nanoseconds
 	Private     bool      // 9 (A1)
+	Uploader    string    // 10 (A9), as Scope; "" once it isn't pending
 }
 
 func (r record) filled() bool { return r.SHA256 != "" }
@@ -75,6 +76,10 @@ func (r record) marshal() []byte {
 	if r.Private {
 		b = protowire.AppendTag(b, 9, protowire.VarintType)
 		b = protowire.AppendVarint(b, 1)
+	}
+	if r.Uploader != "" {
+		b = protowire.AppendTag(b, 10, protowire.BytesType)
+		b = protowire.AppendString(b, r.Uploader)
 	}
 	return b
 }
@@ -121,6 +126,8 @@ func unmarshal(b []byte) (record, error) {
 				r.Scope = string(v)
 			case 7:
 				r.SHA256 = string(v)
+			case 10:
+				r.Uploader = string(v)
 			}
 		default:
 			n := protowire.ConsumeFieldValue(num, typ, b)

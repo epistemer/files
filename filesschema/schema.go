@@ -44,6 +44,8 @@ func Group(members ...dsl.Member) *dsl.GroupDef {
 		dsl.Duration("release_grace", "How long a released file is kept before it is deleted").Default(time.Minute).Min(time.Second),
 		dsl.Int("max_pending_files", "Most files waiting to be claimed at once").Default(1000).Min(1),
 		dsl.ByteSize("max_pending_bytes", "Most bytes waiting to be claimed at once").Default(gib).Min(mib),
+		dsl.Int("max_pending_files_each", "Most files of one uploader waiting to be claimed at once, where the app says who uploads; 0 for no limit but the one for all").Default(0).Min(0),
+		dsl.ByteSize("max_pending_bytes_each", "Most bytes of one uploader waiting to be claimed at once, where the app says who uploads; 0 for no limit but the one for all. One file is always let in").Default(0).Min(0),
 		dsl.Path("index", "The index file (bbolt)").Default("files-index.db"),
 		dsl.Duration("link_ttl", "Lifetime of a link to a private file").Default(5*time.Minute).Range(10*time.Second, time.Hour).GoName("LinkTTL"),
 		dsl.Secret("link_secret", "Key that signs links to private files, at least 32 bytes; private files need it"),

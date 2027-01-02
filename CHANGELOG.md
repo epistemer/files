@@ -5,6 +5,24 @@ All notable changes to this module and its nested modules (`s3`, `wire` and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **A most for each uploader** (interface amendment A9): `UploadedBy(scope)` on
+  `Put` says who uploads, and the settings `files.max_pending_files_each` and
+  `files.max_pending_bytes_each` bound what one may have waiting to be claimed,
+  beside the limits that all share. Both are 0 by default, which
+  is no limit, as before. Past them `Put` answers the new `ErrUploaderPending`
+  (`errors.files.uploader_pending`, 429). A hand-written `Config` sets limits with
+  the two getters of `UploaderConfig`, and needs no change without them.
+- **`Empty(index)`** says whether an index holds no file, without writing to it.
+- `filesschema`: the two settings. Generate the app's settings again after the
+  update. `filestest.Config` has them as fields.
+
+### Fixed
+- `files.max_pending_files` counts uploads that begin at the same moment too, as
+  `files.max_pending_bytes` did.
+
 ## [v0.2.0] - 2026-12-22
 
 ### Changed (breaking)
